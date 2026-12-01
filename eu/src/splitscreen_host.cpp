@@ -1,0 +1,285 @@
+// Host-side runtime support for EU 2-Player Split-Screen (Phase 1-2 PoC).
+//
+// Keeps all split-screen state, RDRAM per-player context swapping, and
+// dual-controller SDL input strictly isolated under eu/.
+//
+// MIPS C patches call the extern "C" functions below via eu/recomp/eu_syms.ld
+// (0x8F002000+):
+//   - pw64_split_enabled()     -> v0 = 1 if 2P split-screen enabled, else 0
+//   - pw64_player_switch(idx)  -> swaps per-player EU RDRAM regions for slot idx (0 or 1)
+//   - pw64_players_sync()      -> snapshots current live RDRAM regions into both slots (active = 0)
+//   - pw64_active_player()     -> v0 = currently active player slot (0 or 1)
+
+#include "pw64/splitscreen.h"
+
+#include <array>
+#include <atomic>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <vector>
+
+#include <SDL.h>
+
+#include "recomp.h"
+
+namespace pw64::splitscreen {
+
+namespace {
+
+std::atomic<bool> g_split_enabled{ [] {
+    const char* env = std::getenv("PW64_SPLIT");
+    return env != nullptr && env[0] != '\0' && std::strcmp(env, "0") != 0;
+}() };
+
+// ---------------------------------------------------------------------------
+//  Per-player EU RDRAM context swap table (Hang Glider Phase 0-2 PoC)
+//
+//  Every region is verified directly from eu/pilotwings64.eu.elf disassembly
+//  and is strictly 4-byte aligned in both start address and size, so raw
+//  memcpy on librecomp's word-swapped RDRAM buffer is 100% endian-safe.
+// ---------------------------------------------------------------------------
+struct SwapRegion {
+    uint32_t vram;
+    uint32_t size;
+};
+
+constexpr SwapRegion kEuSwapRegions[] = {
+    { 0x80366804u, 0x008Cu },  // game.c: D_80362698.unkC[0] (Unk80362690_Unk0)
+    { 0x8036B860u, 0x0004u },  // game.c: D_803676F0 (HangGliderData*)
+    { 0x80352438u, 0x0080u },  // code_51E30.c: blend tree D_8034E788..D_8034E804
+    { 0x8036BBB0u, 0x0514u },  // hang_glider0.c: D_80367A40..D_80367DA0 + D_80367F50
+    { 0x803530A0u, 0x0008u },  // hang_glider0.c: D_8034F1B0, D_8034F1B4
+    { 0x8036C210u, 0x0270u },  // hang_glider2.c: D_803680A0..D_8036830C
+    { 0x803530B0u, 0x0008u },  // hang_glider2.c: D_8034F1C0, D_8034F1C4
+    { 0x8036C480u, 0x0008u },  // hang_glider_sound.c: sHgSoundEventCbInfo
+    { 0x80354520u, 0x001Cu },  // shadow.c: D_80350460..D_80350478
+    { 0x80352690u, 0x0008u },  // camera.c: D_8034E9E0, D_8034E9E4
+    { 0x8035DB84u, 0x0004u },  // camera.c: D_80359A24
+    { 0x803538E0u, 0x0008u },  // hud.c: D_8034F910, D_8034F914
+    { 0x80370718u, 0x0C80u },  // hud.c: sHudState (0xC7C) + D_8036D224
+};
+
+constexpr size_t compute_total_swap_bytes() {
+    size_t total = 0;
+    for (const auto& r : kEuSwapRegions) {
+        total += r.size;
+    }
+    return total;
+}
+
+constexpr size_t kTotalSwapBytes = compute_total_swap_bytes();
+constexpr int kMaxPlayers = 2;
+
+std::array<std::array<uint8_t, kTotalSwapBytes>, kMaxPlayers> g_player_slots{};
+bool g_slots_initialized = false;
+int g_active_player = 0;
+
+void save_live_to_slot(const uint8_t* rdram, int slot) {
+    uint8_t* dst = g_player_slots[slot].data();
+    for (const auto& r : kEuSwapRegions) {
+        const uint32_t phys = r.vram & 0x1FFFFFFFu;
+        std::memcpy(dst, rdram + phys, r.size);
+        dst += r.size;
+    }
+}
+
+void load_slot_to_live(uint8_t* rdram, int slot) {
+    const uint8_t* src = g_player_slots[slot].data();
+    for (const auto& r : kEuSwapRegions) {
+        const uint32_t phys = r.vram & 0x1FFFFFFFu;
+        std::memcpy(rdram + phys, src, r.size);
+        src += r.size;
+    }
+}
+
+// ---------------------------------------------------------------------------
+//  Dual-controller SDL input + keyboard fallback (P1: Arrows, P2: WASD)
+// ---------------------------------------------------------------------------
+enum : uint16_t {
+    BTN_A       = 0x8000,
+    BTN_B       = 0x4000,
+    BTN_Z       = 0x2000,
+    BTN_START   = 0x1000,
+    BTN_DUP     = 0x0800,
+    BTN_DDOWN   = 0x0400,
+    BTN_DLEFT   = 0x0200,
+    BTN_DRIGHT  = 0x0100,
+    BTN_L       = 0x0020,
+    BTN_R       = 0x0010,
+    BTN_CUP     = 0x0008,
+    BTN_CDOWN   = 0x0004,
+    BTN_CLEFT   = 0x0002,
+    BTN_CRIGHT  = 0x0001,
+};
+
+float normalize_axis(Sint16 value) {
+    constexpr float kDeadzone = 0.12f;
+    const float norm = static_cast<float>(value) / 32767.0f;
+    if (norm > -kDeadzone && norm < kDeadzone) {
+        return 0.0f;
+    }
+    const float sign = norm < 0.0f ? -1.0f : 1.0f;
+    return sign * (std::abs(norm) - kDeadzone) / (1.0f - kDeadzone);
+}
+
+SDL_GameController* find_controller_by_slot(int slot) {
+    int found = 0;
+    const int n = SDL_NumJoysticks();
+    for (int i = 0; i < n; ++i) {
+        if (!SDL_IsGameController(i)) {
+            continue;
+        }
+        SDL_GameController* pad = SDL_GameControllerOpen(i);
+        if (pad == nullptr || !SDL_GameControllerGetAttached(pad)) {
+            continue;
+        }
+        if (found == slot) {
+            return pad;
+        }
+        ++found;
+    }
+    return nullptr;
+}
+
+void read_sdl_pad(SDL_GameController* pad, uint16_t* buttons, float* x, float* y) {
+    if (pad == nullptr) {
+        return;
+    }
+    struct { SDL_GameControllerButton sdl; uint16_t n64; } map[] = {
+        { SDL_CONTROLLER_BUTTON_A,             BTN_A },
+        { SDL_CONTROLLER_BUTTON_X,             BTN_B },
+        { SDL_CONTROLLER_BUTTON_B,             BTN_B },
+        { SDL_CONTROLLER_BUTTON_START,         BTN_START },
+        { SDL_CONTROLLER_BUTTON_LEFTSHOULDER,  BTN_L },
+        { SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, BTN_R },
+        { SDL_CONTROLLER_BUTTON_DPAD_UP,       BTN_DUP },
+        { SDL_CONTROLLER_BUTTON_DPAD_DOWN,     BTN_DDOWN },
+        { SDL_CONTROLLER_BUTTON_DPAD_LEFT,     BTN_DLEFT },
+        { SDL_CONTROLLER_BUTTON_DPAD_RIGHT,    BTN_DRIGHT },
+    };
+    for (const auto& entry : map) {
+        if (SDL_GameControllerGetButton(pad, entry.sdl)) {
+            *buttons |= entry.n64;
+        }
+    }
+    if (SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_TRIGGERLEFT) > 8000) {
+        *buttons |= BTN_Z;
+    }
+    const Sint16 cx = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_RIGHTX);
+    const Sint16 cy = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_RIGHTY);
+    if (cx < -16000) *buttons |= BTN_CLEFT;
+    if (cx >  16000) *buttons |= BTN_CRIGHT;
+    if (cy < -16000) *buttons |= BTN_CUP;
+    if (cy >  16000) *buttons |= BTN_CDOWN;
+
+    const float sx = normalize_axis(SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTX));
+    const float sy = -normalize_axis(SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTY));
+    if (sx != 0.0f) *x = sx;
+    if (sy != 0.0f) *y = sy;
+}
+
+}  // namespace
+
+bool is_enabled() {
+    return g_split_enabled.load(std::memory_order_relaxed);
+}
+
+void set_enabled(bool enabled) {
+    const bool prev = g_split_enabled.exchange(enabled, std::memory_order_relaxed);
+    if (prev != enabled) {
+        std::fprintf(stderr, "[pw64-split] 2-Player Split-Screen %s\n", enabled ? "ENABLED" : "DISABLED");
+        std::fflush(stderr);
+    }
+}
+
+bool get_input(int controller_num, uint16_t* buttons, float* x, float* y) {
+    if (controller_num < 0 || controller_num >= kMaxPlayers) {
+        return false;
+    }
+
+    uint16_t pressed = 0;
+    float stick_x = 0.0f;
+    float stick_y = 0.0f;
+
+    SDL_GameController* pad = find_controller_by_slot(controller_num);
+    read_sdl_pad(pad, &pressed, &stick_x, &stick_y);
+
+    const Uint8* keys = SDL_GetKeyboardState(nullptr);
+    if (keys != nullptr) {
+        if (controller_num == 0) {
+            if (keys[SDL_SCANCODE_X])      pressed |= BTN_A;
+            if (keys[SDL_SCANCODE_C])      pressed |= BTN_B;
+            if (keys[SDL_SCANCODE_Z])      pressed |= BTN_Z;
+            if (keys[SDL_SCANCODE_RETURN]) pressed |= BTN_START;
+            if (keys[SDL_SCANCODE_I])      pressed |= BTN_CUP;
+            if (keys[SDL_SCANCODE_K])      pressed |= BTN_CDOWN;
+            if (keys[SDL_SCANCODE_J])      pressed |= BTN_CLEFT;
+            if (keys[SDL_SCANCODE_L])      pressed |= BTN_CRIGHT;
+            if (keys[SDL_SCANCODE_LEFT])   stick_x = -1.0f;
+            if (keys[SDL_SCANCODE_RIGHT])  stick_x =  1.0f;
+            if (keys[SDL_SCANCODE_UP])     stick_y =  1.0f;
+            if (keys[SDL_SCANCODE_DOWN])   stick_y = -1.0f;
+        } else if (controller_num == 1) {
+            // Player 2 keyboard fallback (WASD + Space/E/Q) for testing without 2 pads.
+            if (keys[SDL_SCANCODE_SPACE])  pressed |= BTN_A;
+            if (keys[SDL_SCANCODE_LSHIFT]) pressed |= BTN_B;
+            if (keys[SDL_SCANCODE_E])      pressed |= BTN_Z;
+            if (keys[SDL_SCANCODE_Q])      pressed |= BTN_R;
+            if (keys[SDL_SCANCODE_A])      stick_x = -1.0f;
+            if (keys[SDL_SCANCODE_D])      stick_x =  1.0f;
+            if (keys[SDL_SCANCODE_W])      stick_y =  1.0f;
+            if (keys[SDL_SCANCODE_S])      stick_y = -1.0f;
+        }
+    }
+
+    *buttons = pressed;
+    *x = stick_x;
+    *y = stick_y;
+    return true;
+}
+
+}  // namespace pw64::splitscreen
+
+extern "C" {
+
+void pw64_split_enabled(uint8_t* rdram, recomp_context* ctx) {
+    (void)rdram;
+    ctx->r2 = pw64::splitscreen::is_enabled() ? 1 : 0;
+}
+
+void pw64_players_sync(uint8_t* rdram, recomp_context* ctx) {
+    (void)ctx;
+    pw64::splitscreen::save_live_to_slot(rdram, 0);
+    pw64::splitscreen::g_player_slots[1] = pw64::splitscreen::g_player_slots[0];
+    pw64::splitscreen::g_active_player = 0;
+    pw64::splitscreen::g_slots_initialized = true;
+}
+
+void pw64_player_switch(uint8_t* rdram, recomp_context* ctx) {
+    const int target = static_cast<int>(ctx->r4);
+    if (target < 0 || target >= pw64::splitscreen::kMaxPlayers) {
+        return;
+    }
+    if (!pw64::splitscreen::g_slots_initialized) {
+        pw64::splitscreen::save_live_to_slot(rdram, 0);
+        pw64::splitscreen::g_player_slots[1] = pw64::splitscreen::g_player_slots[0];
+        pw64::splitscreen::g_active_player = 0;
+        pw64::splitscreen::g_slots_initialized = true;
+    }
+    if (target == pw64::splitscreen::g_active_player) {
+        return;
+    }
+    pw64::splitscreen::save_live_to_slot(rdram, pw64::splitscreen::g_active_player);
+    pw64::splitscreen::load_slot_to_live(rdram, target);
+    pw64::splitscreen::g_active_player = target;
+}
+
+void pw64_active_player(uint8_t* rdram, recomp_context* ctx) {
+    (void)rdram;
+    ctx->r2 = pw64::splitscreen::g_active_player;
+}
+
+}  // extern "C"

@@ -42,6 +42,7 @@ DEFINES = [
 ]
 
 INCLUDES = [
+    EU_DIR / "patches",
     PATCHES,
     DECOMP, DECOMP / "src", DECOMP / "include", DECOMP / "include" / "kernel",
     DECOMP / "include" / "libultra", DECOMP / "include" / "libultra" / "PR",
@@ -83,9 +84,56 @@ def find_llvm():
 
 
 def adapt_source(src: Path) -> Path:
-    """Apply verified EU-specific adjustments to hud.c and widescreen.c in build dir."""
+    """Apply verified EU-specific & split-screen adjustments in build dir (0 upstream edits)."""
+    if src.name == "gfx.c":
+        text = src.read_text(encoding="utf-8")
+        old_inc = '#include "patches.h"'
+        new_inc = '#include "patches.h"\n#include "splitscreen.h"'
+        assert old_inc in text, "EU adapter: expected patches.h include in patches/gfx.c"
+        text = text.replace(old_inc, new_inc, 1)
+
+        old_clear = (
+            "    s32 fullFrame = (gGfxViewX0 == 0) && (gGfxViewX1 == SCREEN_WIDTH) && (gGfxViewY0 == 0) && (gGfxViewY1 == SCREEN_HEIGHT);\n"
+            "\n"
+            "    gDPPipeSync(gGfxDisplayListHead++);\n"
+            "    gDPSetCycleType(gGfxDisplayListHead++, G_CYC_FILL);\n"
+            "    gDPSetColorImage(gGfxDisplayListHead++, G_IM_FMT_RGBA, G_IM_SIZ_16b, SCREEN_WIDTH, osVirtualToPhysical(gGfxFbCurrPtr));\n"
+            "    gDPSetFillColor(gGfxDisplayListHead++, GPACK_RGBA5551(r, g, b, a) << 16 | GPACK_RGBA5551(r, g, b, a));\n"
+            "    if (fullFrame) {\n"
+            "        // Both measured from their own edge: 0 under RIGHT is the right edge\n"
+            "        // (see gEXSetScissorWideFrame in patches.h).\n"
+            "        gEXSetScissorWideFrame(gGfxDisplayListHead++);\n"
+            "        gEXFillRectangle(gGfxDisplayListHead++, G_EX_ORIGIN_LEFT, G_EX_ORIGIN_RIGHT, 0, 0, 0, SCREEN_HEIGHT - 1);\n"
+            "    } else {"
+        )
+        new_clear = (
+            "    s32 fullWidth = (gGfxViewX0 == 0) && (gGfxViewX1 == SCREEN_WIDTH);\n"
+            "\n"
+            "    gDPPipeSync(gGfxDisplayListHead++);\n"
+            "    gDPSetCycleType(gGfxDisplayListHead++, G_CYC_FILL);\n"
+            "    gDPSetColorImage(gGfxDisplayListHead++, G_IM_FMT_RGBA, G_IM_SIZ_16b, SCREEN_WIDTH, osVirtualToPhysical(gGfxFbCurrPtr));\n"
+            "    gDPSetFillColor(gGfxDisplayListHead++, GPACK_RGBA5551(r, g, b, a) << 16 | GPACK_RGBA5551(r, g, b, a));\n"
+            "    if (fullWidth) {\n"
+            "        s32 sy0 = SCREEN_HEIGHT - gGfxViewY1;\n"
+            "        s32 sy1 = SCREEN_HEIGHT - gGfxViewY0;\n"
+            "        gEXSetScissor(gGfxDisplayListHead++, G_SC_NON_INTERLACE, G_EX_ORIGIN_LEFT, G_EX_ORIGIN_RIGHT, 0, sy0, 0, sy1);\n"
+            "        gEXFillRectangle(gGfxDisplayListHead++, G_EX_ORIGIN_LEFT, G_EX_ORIGIN_RIGHT, 0, sy0, 0, sy1 - 1);\n"
+            "    } else {"
+        )
+        assert old_clear in text, "EU adapter: expected uvGfxClearScreen block in patches/gfx.c"
+        text = text.replace(old_clear, new_clear, 1)
+
+        out = GEN_SRC / "gfx.c"
+        out.write_text(text, encoding="utf-8", newline="\n")
+        return out
+
     if src.name == "hud.c":
         text = src.read_text(encoding="utf-8")
+        old_inc = '#include "patches.h"'
+        new_inc = '#include "patches.h"\n#include "splitscreen.h"'
+        assert old_inc in text, "EU adapter: expected patches.h include in patches/hud.c"
+        text = text.replace(old_inc, new_inc, 1)
+
         # 1. EU FontMessage has s16 str16[46] (size 0x74 = 116 bytes) instead of str16[44] (0x70 = 112)
         old_msg = "    s16 str16[44];\n    ParsedUVFT* font;\n} FontMessage; // size = 0x70"
         new_msg = "    s16 str16[46];\n    ParsedUVFT* font;\n} FontMessage; // size = 0x74 (EU)"
@@ -98,19 +146,96 @@ def adapt_source(src: Path) -> Path:
         assert old_stride in text, "EU adapter: expected 7944 stride in patches/hud.c"
         text = text.replace(old_stride, new_stride, 1)
 
+        # 3. Split-screen: clip alignBegin & fullFrameQuad to active half
+        old_sc = "    gEXSetScissorWideFrame(gGfxDisplayListHead++);"
+        new_sc = "    if (gSplitRenderPlayer >= 0) { splitSetBandScissor(gSplitRenderPlayer); } else { gEXSetScissorWideFrame(gGfxDisplayListHead++); }"
+        assert text.count(old_sc) == 2, "EU adapter: expected 2 gEXSetScissorWideFrame calls in patches/hud.c"
+        text = text.replace(old_sc, new_sc)
+
+        # 4. Split-screen: Hang Glider compact half-height HUD
+        old_hg = "RECOMP_PATCH void hudDrawHangGlider(HUDState* hud) {\n"
+        new_hg = (
+            "RECOMP_PATCH void hudDrawHangGlider(HUDState* hud) {\n"
+            "    if (gSplitRenderPlayer >= 0) {\n"
+            "        s32 yBase = (gSplitRenderPlayer == 0) ? SPLIT_P1_Y0 : SPLIT_P2_Y0;\n"
+            "        alignBegin(ALIGN_LEFT);\n"
+            "        hudDrawSpeed(27, yBase + 22, (s32)hud->speed, 1);\n"
+            "        hudDrawTimer(27, yBase + 105, hud->elapsedTime);\n"
+            "        alignEnd();\n"
+            "        alignBegin(ALIGN_RIGHT);\n"
+            "        hudSeaLevel(235, yBase + 22, (s32)hud->altSeaLevel);\n"
+            "        hudDrawRadar(215, yBase + 105, hud->att.x, hud->att.y, hud->att.heading, hud->att.pitch, &hud->radar);\n"
+            "        alignEnd();\n"
+            "        return;\n"
+            "    }\n"
+        )
+        assert old_hg in text, "EU adapter: expected hudDrawHangGlider in patches/hud.c"
+        text = text.replace(old_hg, new_hg, 1)
+
         out = GEN_SRC / "hud.c"
         out.write_text(text, encoding="utf-8", newline="\n")
         return out
 
     if src.name == "widescreen.c":
         text = src.read_text(encoding="utf-8")
+        old_inc = '#include "patches.h"'
+        new_inc = '#include "patches.h"\n#include "splitscreen.h"'
+        assert old_inc in text, "EU adapter: expected patches.h include in patches/widescreen.c"
+        text = text.replace(old_inc, new_inc, 1)
+
         # EU uvVtxRect emits gDPFillRectangle (opcode 0xF6) instead of gSPTextureRectangle.
         old_rect = "    gSPTextureRectangle(gGfxDisplayListHead++, x0 << 2, (SCREEN_HEIGHT - y0) << 2, x1 << 2, (SCREEN_HEIGHT - y1) << 2, 1, 0, 0, 0x20, 0x20);"
         new_rect = "    gDPFillRectangle(gGfxDisplayListHead++, x0, SCREEN_HEIGHT - y0, x1, SCREEN_HEIGHT - y1);"
         assert old_rect in text, "EU adapter: expected gSPTextureRectangle in patches/widescreen.c"
         text = text.replace(old_rect, new_rect, 1)
 
+        # Split-screen: restore split-band wide scissor after Z-buffer clears (uvGfx_80222A98 resets scissor to full screen)
+        old_z1 = "    if (!(temp_s0->unk0 & 4)) {\n        uvGfx_80222A98();\n    }"
+        new_z1 = "    if (!(temp_s0->unk0 & 4)) {\n        uvGfx_80222A98();\n    }\n    if (gSplitRenderPlayer >= 0) {\n        splitSetBandScissor(gSplitRenderPlayer);\n    }"
+        assert old_z1 in text, "EU adapter: expected first uvGfx_80222A98 in patches/widescreen.c"
+        text = text.replace(old_z1, new_z1, 1)
+
+        old_z2 = "        uvGfxResetState();\n        uvGfx_80222A98();"
+        new_z2 = "        uvGfxResetState();\n        uvGfx_80222A98();\n        if (gSplitRenderPlayer >= 0) {\n            splitSetBandScissor(gSplitRenderPlayer);\n        }"
+        assert old_z2 in text, "EU adapter: expected second uvGfx_80222A98 in patches/widescreen.c"
+        text = text.replace(old_z2, new_z2, 1)
+
         out = GEN_SRC / "widescreen.c"
+        out.write_text(text, encoding="utf-8", newline="\n")
+        return out
+
+    if src.name == "interpolation.c":
+        text = src.read_text(encoding="utf-8")
+        old_inc = '#include "interpolation.h"'
+        new_inc = '#include "interpolation.h"\n#include "splitscreen.h"'
+        assert old_inc in text, "EU adapter: expected interpolation.h include in patches/interpolation.c"
+        text = text.replace(old_inc, new_inc, 1)
+
+        # Split-screen: per-channel generation & channel id mixed into interpId so P1 & P2 transforms never cross-pair
+        old_gen = "static u32 sGeneration = 1;"
+        new_gen = "static u32 sGeneration[2] = { 1, 1 };\nstatic s32 sCurrentChannel = 0;"
+        assert old_gen in text, "EU adapter: expected sGeneration in patches/interpolation.c"
+        text = text.replace(old_gen, new_gen, 1)
+
+        old_mix = "    h = mix(h, sGeneration);"
+        new_mix = "    h = mix(h, (u32)sCurrentChannel);\n    h = mix(h, sGeneration[sCurrentChannel & 1]);"
+        assert old_mix in text, "EU adapter: expected sGeneration mix in patches/interpolation.c"
+        text = text.replace(old_mix, new_mix, 1)
+
+        old_cam = "void interpCameraBegin(s32 channel, UnkStruct_80204D94* chan) {\n    Mtx4F* cur = &chan->unk110;"
+        new_cam = "void interpCameraBegin(s32 channel, UnkStruct_80204D94* chan) {\n    Mtx4F* cur = &chan->unk110;\n    sCurrentChannel = channel & 1;"
+        assert old_cam in text, "EU adapter: expected interpCameraBegin in patches/interpolation.c"
+        text = text.replace(old_cam, new_cam, 1)
+
+        text = text.replace("sGeneration++;", "sGeneration[channel & 1]++;")
+        text = text.replace("(s32)sGeneration)", "(s32)sGeneration[channel & 1])")
+
+        old_near = "    uvGfx_80222A98();\n    uvGfxEnableZBuffer(TRUE);"
+        new_near = "    uvGfx_80222A98();\n    if (gSplitRenderPlayer >= 0) {\n        splitSetBandScissor(gSplitRenderPlayer);\n    }\n    uvGfxEnableZBuffer(TRUE);"
+        assert old_near in text, "EU adapter: expected uvGfx_80222A98 in uvDobj_8021771C"
+        text = text.replace(old_near, new_near, 1)
+
+        out = GEN_SRC / "interpolation.c"
         out.write_text(text, encoding="utf-8", newline="\n")
         return out
 
@@ -184,7 +309,7 @@ def main() -> int:
 
     OUT.mkdir(parents=True, exist_ok=True)
     GEN_SRC.mkdir(parents=True, exist_ok=True)
-    sources = sorted(PATCHES.glob("*.c"))
+    sources = sorted(PATCHES.glob("*.c")) + sorted((EU_DIR / "patches").glob("*.c"))
     objects = []
     for source in sources:
         actual = adapt_source(source)
@@ -198,6 +323,7 @@ def main() -> int:
     print(f"  ld  {rel(elf)}")
     run_cmd([lld, *[rel(o) for o in objects], "-nostdlib",
              "-T", rel(PATCHES / "patches.ld"), "-T", rel(PATCHES / "syms.ld"),
+             "-T", rel(EU_DIR / "recomp" / "eu_syms.ld"),
              "-Map", rel(OUT / "patches.map"),
              "--unresolved-symbols=ignore-all", "--emit-relocs", "-o", rel(elf)])
 

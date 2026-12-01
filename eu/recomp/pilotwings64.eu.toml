@@ -42,6 +42,21 @@ ignored = [
     "uvChan_80205CE4",    # patches/interpolation.c
     "_uvEnvDraw",         # patches/interpolation.c
     "uvClkGetSec",        # patches/clocks.c
+    # EU 2-Player Split-Screen PoC (eu/patches/splitscreen.c)
+    "uvGfxMstackPushF",
+    "uvGfxMstackPushL",
+    "uvGfxMstackTop",
+    "uvSprtDisplayList",
+    "uvEventRemoveCb",
+    "uvControllerGetStick",
+    "uvControllerButtonCheck",
+    "uvControllerGetButton",
+    "uvControllerButtonPress",
+    "uvControllerButtonRelease",
+    "func_802EDDEC",
+    "gameUpdateStateTestSetup",
+    "gameUpdateStateTestUpdate",
+    "func_802ECE94",
 ]
 
 # _uvScDlistRecover writes SP_STATUS_REG to halt/reset RSP.

@@ -99,6 +99,36 @@ pw64_eu_adapt_file(
     "constexpr uint32_t kAspMainTextStart = 0x80247EE0;")
 
 pw64_eu_adapt_file(
+    "${PW64_GEN_SRC}/callbacks.cpp"
+    "${PW64_GEN_SRC}/callbacks.cpp"
+    "#include \"pw64/callbacks.h\""
+    "#include \"pw64/callbacks.h\"\n#include \"pw64/splitscreen.h\"")
+
+pw64_eu_adapt_file(
+    "${PW64_GEN_SRC}/callbacks.cpp"
+    "${PW64_GEN_SRC}/callbacks.cpp"
+    "    if (controller_num != 0) {\n        return false;\n    }\n\n    uint16_t pressed = 0;\n    float stick_x = 0.0f;\n    float stick_y = 0.0f;\n\n    // While a menu has input, the game gets none."
+    "    if (pw64::splitscreen::is_enabled()) {\n        if (controller_num != 0 && controller_num != 1) {\n            return false;\n        }\n        uint16_t pressed = 0;\n        float stick_x = 0.0f;\n        float stick_y = 0.0f;\n        if (!pw64::frontend::capturing_input()) {\n            pw64::splitscreen::get_input(controller_num, &pressed, &stick_x, &stick_y);\n            {\n                uint16_t scripted_buttons = 0;\n                float scripted_x = 0.0f;\n                float scripted_y = 0.0f;\n                pw64::input_script_state(controller_num, &scripted_buttons, &scripted_x, &scripted_y);\n                pressed |= scripted_buttons;\n                if (scripted_x != 0.0f) { stick_x = scripted_x / kN64Range; }\n                if (scripted_y != 0.0f) { stick_y = scripted_y / kN64Range; }\n            }\n        }\n        *buttons = pressed;\n        *x = stick_x;\n        *y = stick_y;\n        return true;\n    }\n\n    if (controller_num != 0) {\n        return false;\n    }\n\n    uint16_t pressed = 0;\n    float stick_x = 0.0f;\n    float stick_y = 0.0f;\n\n    // While a menu has input, the game gets none.")
+
+pw64_eu_adapt_file(
+    "${PW64_GEN_SRC}/callbacks.cpp"
+    "${PW64_GEN_SRC}/callbacks.cpp"
+    "    if (controller_num == 0) {\n        return { ultramodern::input::Device::Controller, ultramodern::input::Pak::None };\n    }\n#else"
+    "    if (controller_num == 0 || controller_num == 1) {\n        return { ultramodern::input::Device::Controller, ultramodern::input::Pak::None };\n    }\n#else")
+
+pw64_eu_adapt_file(
+    "${PW64_ROOT_DIR}/src/frontend.cpp"
+    "${PW64_GEN_SRC}/frontend.cpp"
+    "#include \"pw64/rom.h\""
+    "#include \"pw64/rom.h\"\n#include \"pw64/splitscreen.h\"")
+
+pw64_eu_adapt_file(
+    "${PW64_GEN_SRC}/frontend.cpp"
+    "${PW64_GEN_SRC}/frontend.cpp"
+    "    recompui::config::create_general_tab(general);"
+    "    auto& general_cfg = recompui::config::create_general_tab(general);\n    general_cfg.add_bool_option(\n        \"splitscreen_2p\", \"2-Player Split-Screen (Hang Glider PoC)\",\n        \"Top/bottom 2P split-screen for Hang Glider tests. Uses Pad 1 + Pad 2 (or WASD + Space for P2).\",\n        pw64::splitscreen::is_enabled());\n    general_cfg.add_option_change_callback(\n        \"splitscreen_2p\",\n        [](recomp::config::ConfigValueVariant value, recomp::config::ConfigValueVariant,\n           recomp::config::OptionChangeContext) {\n            if (const bool* enabled = std::get_if<bool>(&value)) {\n                const char* env = std::getenv(\"PW64_SPLIT\");\n                if (env != nullptr && env[0] != '\\0') {\n                    pw64::splitscreen::set_enabled(std::string_view(env) != \"0\");\n                } else {\n                    pw64::splitscreen::set_enabled(*enabled);\n                }\n            }\n        });")
+
+pw64_eu_adapt_file(
     "${PW64_ROOT_DIR}/src/testdrive.cpp"
     "${PW64_GEN_SRC}/testdrive.cpp"
     "constexpr uint32_t kGameBlock   = 0x80362698;"
@@ -197,8 +227,9 @@ if(PW64_WITH_RUNTIME AND PW64_WITH_RECOMPILED)
     endif()
 
     if(PW64_WITH_FRONTEND)
-        list(APPEND PW64_SOURCES "${PW64_ROOT_DIR}/src/frontend.cpp")
+        list(APPEND PW64_SOURCES "${PW64_GEN_SRC}/frontend.cpp")
     endif()
+    list(APPEND PW64_SOURCES "${PW64_EU_DIR}/src/splitscreen_host.cpp")
 endif()
 
 add_executable(Pilotwings64Recomp ${PW64_SOURCES})

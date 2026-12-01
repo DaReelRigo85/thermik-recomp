@@ -10,6 +10,7 @@
 *.sym
 *.map
 *.ld
+!/recomp/eu_syms.ld
 /work/
 /RecompiledFuncs/
 /RecompiledPatches/
