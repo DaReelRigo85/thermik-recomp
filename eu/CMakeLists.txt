@@ -1,0 +1,294 @@
+cmake_minimum_required(VERSION 3.20)
+
+project(Pilotwings64RecompEU
+    VERSION 0.1.1
+    DESCRIPTION "Native PC port of Pilotwings 64 (Europe) via static recompilation"
+    LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE RelWithDebInfo CACHE STRING "" FORCE)
+endif()
+
+option(PW64_WITH_RUNTIME    "Link ultramodern + librecomp + RT64" ON)
+option(PW64_WITH_RECOMPILED "Compile generated code in eu/RecompiledFuncs/" ON)
+option(PW64_WITH_FRONTEND   "Link RecompFrontend for menus and input" ON)
+option(PW64_WITH_PATCHES    "Link recompiled C patches in eu/RecompiledPatches/" ON)
+
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    message(WARNING "Building with GCC; Clang is strongly recommended for N64Recomp output.")
+endif()
+
+get_filename_component(PW64_ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
+set(PW64_LIB_DIR "${PW64_ROOT_DIR}/lib")
+set(PW64_EU_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+
+if(NOT WIN32)
+    find_package(SDL2 REQUIRED)
+endif()
+
+if(PW64_WITH_RUNTIME)
+    if(NOT EXISTS "${PW64_LIB_DIR}/RT64/CMakeLists.txt")
+        message(FATAL_ERROR "Submodules are missing. Run: git submodule update --init --recursive")
+    endif()
+
+    set(RT64_STATIC ON CACHE BOOL "" FORCE)
+    if(UNIX AND NOT APPLE)
+        set(RT64_SDL_WINDOW_VULKAN ON CACHE BOOL "" FORCE)
+        add_compile_definitions(PLUME_SDL_VULKAN_ENABLED RT64_SDL_WINDOW_VULKAN)
+    endif()
+
+    add_subdirectory("${PW64_LIB_DIR}/RT64" "${CMAKE_CURRENT_BINARY_DIR}/lib/RT64" EXCLUDE_FROM_ALL)
+    add_subdirectory("${PW64_LIB_DIR}/N64ModernRuntime" "${CMAKE_CURRENT_BINARY_DIR}/lib/N64ModernRuntime" EXCLUDE_FROM_ALL)
+endif()
+
+if(PW64_WITH_FRONTEND)
+    set(PW64_RT64_DIR "${PW64_LIB_DIR}/RT64")
+    if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64)$")
+        set(PW64_DXC_ARCH arm64)
+    else()
+        set(PW64_DXC_ARCH x64)
+    endif()
+    set(DXC "${CMAKE_COMMAND}" -E env
+        "LD_LIBRARY_PATH=${PW64_RT64_DIR}/src/contrib/dxc/lib/${PW64_DXC_ARCH}"
+        "${PW64_RT64_DIR}/src/contrib/dxc/bin/${PW64_DXC_ARCH}/dxc-linux")
+    set(DXC_COMMON_OPTS "-I${PW64_RT64_DIR}/src")
+    set(DXC_DXIL_OPTS "-Wno-ignored-attributes")
+    set(DXC_SPV_OPTS "-spirv" "-fspv-target-env=vulkan1.0" "-fvk-use-dx-layout")
+    set(DXC_PS_OPTS "${DXC_COMMON_OPTS}" "-E" "PSMain" "-T ps_6_3")
+    set(DXC_VS_OPTS "${DXC_COMMON_OPTS}" "-E" "VSMain" "-T vs_6_3" "-fvk-invert-y")
+
+    set(RECOMP_FRONTEND_N64MODERNRUNTIME_PATH "${PW64_LIB_DIR}/N64ModernRuntime" CACHE PATH "" FORCE)
+    set(RECOMP_FRONTEND_RT64_PATH "${PW64_LIB_DIR}/RT64" CACHE PATH "" FORCE)
+    add_subdirectory("${PW64_LIB_DIR}/RecompFrontend" "${CMAKE_CURRENT_BINARY_DIR}/lib/RecompFrontend" EXCLUDE_FROM_ALL)
+endif()
+
+# ---------------------------------------------------------------------------
+#  EU-adapted copies of the few upstream sources that contain US-specific
+#  RAM addresses or relative RecompiledFuncs/RecompiledPatches includes.
+#  This keeps every upstream file in ../src/ completely untouched.
+# ---------------------------------------------------------------------------
+set(PW64_GEN_SRC "${CMAKE_CURRENT_BINARY_DIR}/gen_src")
+file(MAKE_DIRECTORY "${PW64_GEN_SRC}")
+
+function(pw64_eu_adapt_file src_file out_file old_str new_str)
+    file(READ "${src_file}" _content)
+    string(FIND "${_content}" "${old_str}" _pos)
+    if(_pos EQUAL -1)
+        message(FATAL_ERROR "EU adapter expected '${old_str}' in ${src_file} -- upstream changed, please update eu/CMakeLists.txt")
+    endif()
+    string(REPLACE "${old_str}" "${new_str}" _content "${_content}")
+    file(WRITE "${out_file}" "${_content}")
+endfunction()
+
+pw64_eu_adapt_file(
+    "${PW64_ROOT_DIR}/src/rom.cpp"
+    "${PW64_GEN_SRC}/rom.cpp"
+    "expected 'E' (USA)"
+    "expected 'P' (Europe)")
+
+pw64_eu_adapt_file(
+    "${PW64_ROOT_DIR}/src/callbacks.cpp"
+    "${PW64_GEN_SRC}/callbacks.cpp"
+    "constexpr uint32_t kAspMainTextStart = 0x80247E60;"
+    "constexpr uint32_t kAspMainTextStart = 0x80247EE0;")
+
+pw64_eu_adapt_file(
+    "${PW64_ROOT_DIR}/src/testdrive.cpp"
+    "${PW64_GEN_SRC}/testdrive.cpp"
+    "constexpr uint32_t kGameBlock   = 0x80362698;"
+    "constexpr uint32_t kGameBlock   = 0x803667F8;")
+
+
+pw64_eu_adapt_file(
+    "${PW64_ROOT_DIR}/src/main.cpp"
+    "${PW64_GEN_SRC}/main.cpp"
+    "    if (rom_path != nullptr) {\n        recomp::start_game(std::u8string{pw64::kGameId}, std::string{});\n    }"
+    "    bool force_launcher = false;\n    for (int i = 1; i < argc; ++i) {\n        if (std::string(argv[i]) == \"--launcher\") { force_launcher = true; }\n    }\n    if (rom_path != nullptr) {\n        recomp::start_game(std::u8string{pw64::kGameId}, std::string{});\n    } else if (!force_launcher) {\n        recomp::check_all_stored_roms();\n        if (recomp::is_rom_valid(std::u8string{pw64::kGameId})) {\n            std::fprintf(stderr, \"[pw64] stored EU ROM found; starting game directly (pass --launcher to open menu)\\n\");\n            std::fflush(stderr);\n            recomp::start_game(std::u8string{pw64::kGameId}, std::string{});\n        }\n    }")
+
+# Also let --launcher enter run(argc, argv, nullptr) instead of printing usage
+pw64_eu_adapt_file(
+    "${PW64_GEN_SRC}/main.cpp"
+    "${PW64_GEN_SRC}/main.cpp"
+    "    if (!command.empty() && command[0] == '-') {"
+    "    if (command == \"--launcher\") {\n#if PW64_WITH_FRONTEND && PW64_WITH_RUNTIME && PW64_WITH_RECOMPILED\n        return run(argc, argv, nullptr);\n#endif\n    }\n    if (!command.empty() && command[0] == '-') {")
+
+pw64_eu_adapt_file(
+    "${PW64_ROOT_DIR}/src/sections.cpp"
+    "${PW64_GEN_SRC}/sections.cpp"
+    "#include \"../RecompiledFuncs/recomp_overlays.inl\""
+    "#include \"${PW64_EU_DIR}/RecompiledFuncs/recomp_overlays.inl\"")
+
+if(PW64_WITH_PATCHES)
+    file(READ "${PW64_ROOT_DIR}/src/register_patches.cpp" _reg_content)
+    string(REPLACE "../RecompiledPatches/" "${PW64_EU_DIR}/RecompiledPatches/" _reg_content "${_reg_content}")
+    file(WRITE "${PW64_GEN_SRC}/register_patches.cpp" "${_reg_content}")
+else()
+    file(WRITE "${PW64_GEN_SRC}/register_patches.cpp"
+        "namespace pw64 {\nvoid register_patches() {}\nvoid register_patched_addresses() {}\n}\n")
+endif()
+
+# ---------------------------------------------------------------------------
+#  Recompiled EU game code
+# ---------------------------------------------------------------------------
+if(PW64_WITH_RECOMPILED)
+    file(GLOB PW64_RECOMPILED_SOURCES CONFIGURE_DEPENDS
+        "${PW64_EU_DIR}/RecompiledFuncs/*.c")
+
+    if(NOT PW64_RECOMPILED_SOURCES)
+        message(FATAL_ERROR "eu/RecompiledFuncs/ is empty. Run eu/tools/recompile_eu.sh first.")
+    endif()
+
+    set(PW64_RSP_SOURCE "${PW64_EU_DIR}/RecompiledFuncs/aspMain_rsp.cpp")
+    if(EXISTS "${PW64_RSP_SOURCE}")
+        list(APPEND PW64_RECOMPILED_SOURCES "${PW64_RSP_SOURCE}")
+        if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|i.86)$")
+            set_source_files_properties("${PW64_RSP_SOURCE}" PROPERTIES
+                COMPILE_OPTIONS "-mssse3;-msse4.1")
+        endif()
+    endif()
+
+    add_library(pw64_recompiled STATIC ${PW64_RECOMPILED_SOURCES})
+    target_include_directories(pw64_recompiled PUBLIC
+        "${PW64_EU_DIR}/include"
+        "${PW64_ROOT_DIR}/include"
+        "${PW64_LIB_DIR}/N64ModernRuntime/N64Recomp/include"
+        "${PW64_LIB_DIR}/N64ModernRuntime/librecomp/include"
+        "${PW64_LIB_DIR}/N64ModernRuntime/ultramodern/include"
+        "${PW64_LIB_DIR}/N64ModernRuntime/thirdparty/sse2neon"
+        "${PW64_EU_DIR}/RecompiledFuncs")
+    target_compile_options(pw64_recompiled PRIVATE -fno-strict-aliasing -fwrapv -w)
+endif()
+
+# ---------------------------------------------------------------------------
+#  Executable (same name Pilotwings64Recomp so make_appimage.sh works out-of-the-box)
+# ---------------------------------------------------------------------------
+set(PW64_SOURCES
+    "${PW64_GEN_SRC}/main.cpp"
+    "${PW64_GEN_SRC}/rom.cpp"
+    "${PW64_EU_DIR}/src/crash_handler_linux.cpp")
+
+if(PW64_WITH_RUNTIME AND PW64_WITH_RECOMPILED)
+    list(APPEND PW64_SOURCES
+        "${PW64_ROOT_DIR}/src/renderer.cpp"
+        "${PW64_GEN_SRC}/callbacks.cpp"
+        "${PW64_GEN_SRC}/sections.cpp"
+        "${PW64_ROOT_DIR}/src/libultra_stubs.cpp"
+        "${PW64_GEN_SRC}/testdrive.cpp"
+        "${PW64_ROOT_DIR}/src/audiodiag.cpp"
+        "${PW64_ROOT_DIR}/src/resample.cpp"
+        "${PW64_GEN_SRC}/register_patches.cpp"
+        "${PW64_ROOT_DIR}/src/patch_host.cpp")
+
+    if(PW64_WITH_PATCHES)
+        set(PW64_PATCH_C "${PW64_EU_DIR}/RecompiledPatches/patches.c")
+        set(PW64_PATCH_BIN_C "${PW64_EU_DIR}/RecompiledPatches/patches_bin.c")
+        if(NOT EXISTS "${PW64_PATCH_C}" OR NOT EXISTS "${PW64_PATCH_BIN_C}")
+            message(FATAL_ERROR "eu/RecompiledPatches/ is missing. Run eu/tools/build_patches_eu.py first, or pass -DPW64_WITH_PATCHES=OFF.")
+        endif()
+        list(APPEND PW64_SOURCES "${PW64_PATCH_C}" "${PW64_PATCH_BIN_C}")
+        set_source_files_properties("${PW64_PATCH_C}" PROPERTIES
+            COMPILE_OPTIONS "-fno-strict-aliasing;-fwrapv;-w")
+    endif()
+
+    if(PW64_WITH_FRONTEND)
+        list(APPEND PW64_SOURCES "${PW64_ROOT_DIR}/src/frontend.cpp")
+    endif()
+endif()
+
+add_executable(Pilotwings64Recomp ${PW64_SOURCES})
+if(UNIX AND NOT APPLE)
+    target_link_options(Pilotwings64Recomp PRIVATE -rdynamic)
+    target_link_libraries(Pilotwings64Recomp PRIVATE dl)
+endif()
+
+set(PW64_ASSET_DIR "$<TARGET_FILE_DIR:Pilotwings64Recomp>/assets")
+
+# eu/include FIRST so eu/include/pw64/rom.h overrides ../include/pw64/rom.h
+target_include_directories(Pilotwings64Recomp PRIVATE
+    "${PW64_EU_DIR}/include"
+    "${PW64_ROOT_DIR}/include")
+
+target_compile_definitions(Pilotwings64Recomp PRIVATE
+    PW64_VERSION="${PROJECT_VERSION}-eu"
+    PW64_VERSION_MAJOR=${PROJECT_VERSION_MAJOR}
+    PW64_VERSION_MINOR=${PROJECT_VERSION_MINOR}
+    PW64_VERSION_PATCH=${PROJECT_VERSION_PATCH})
+
+if(TARGET SDL2::SDL2)
+    target_link_libraries(Pilotwings64Recomp PRIVATE SDL2::SDL2)
+else()
+    target_include_directories(Pilotwings64Recomp PRIVATE ${SDL2_INCLUDE_DIRS})
+    target_link_libraries(Pilotwings64Recomp PRIVATE ${SDL2_LIBRARIES})
+endif()
+
+if(PW64_WITH_RUNTIME)
+    target_link_libraries(Pilotwings64Recomp PRIVATE rt64 ultramodern librecomp)
+    target_compile_definitions(Pilotwings64Recomp PRIVATE
+        PW64_WITH_RUNTIME=1
+        HLSL_CPU
+        FFX_GCC
+        IMGUI_IMPL_VULKAN_NO_PROTOTYPES)
+    target_include_directories(Pilotwings64Recomp PRIVATE
+        "${PW64_LIB_DIR}/RT64/include"
+        "${PW64_LIB_DIR}/RT64/src"
+        "${PW64_LIB_DIR}/RT64/src/contrib"
+        "${PW64_LIB_DIR}/RT64/src/contrib/plume"
+        "${PW64_LIB_DIR}/RT64/src/contrib/imgui"
+        "${PW64_LIB_DIR}/RT64/src/contrib/hlslpp/include"
+        "${PW64_LIB_DIR}/RT64/src/contrib/mupen64plus-core/src/api"
+        "${PW64_LIB_DIR}/RT64/src/contrib/nativefiledialog-extended/src/include"
+        "${PW64_LIB_DIR}/N64ModernRuntime/N64Recomp/include"
+        "${PW64_LIB_DIR}/N64ModernRuntime/librecomp/include"
+        "${PW64_LIB_DIR}/N64ModernRuntime/ultramodern/include"
+        "${PW64_EU_DIR}/RecompiledFuncs")
+endif()
+
+if(PW64_WITH_FRONTEND)
+    target_compile_definitions(Pilotwings64Recomp PRIVATE PW64_WITH_FRONTEND=1)
+    target_link_libraries(Pilotwings64Recomp PRIVATE recompui recompinput)
+    target_include_directories(Pilotwings64Recomp PRIVATE
+        "${PW64_LIB_DIR}/RecompFrontend/recompui/include"
+        "${PW64_LIB_DIR}/RecompFrontend/recompinput/include")
+
+    set(PW64_RMLUI_ASSETS "${PW64_LIB_DIR}/RecompFrontend/recompui/lib/RmlUi/Samples/assets")
+    add_custom_target(pw64_assets ALL
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${PW64_ASSET_DIR}"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${PW64_ROOT_DIR}/assets/recomp.rcss"
+                "${PW64_RMLUI_ASSETS}/LatoLatin-Regular.ttf"
+                "${PW64_RMLUI_ASSETS}/LatoLatin-Bold.ttf"
+                "${PW64_RMLUI_ASSETS}/LatoLatin-Italic.ttf"
+                "${PW64_RMLUI_ASSETS}/NotoEmoji-Regular.ttf"
+                "${PW64_ASSET_DIR}"
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+                "${PW64_ROOT_DIR}/assets/icons"
+                "${PW64_ASSET_DIR}/icons"
+        COMMAND ${CMAKE_COMMAND} -E make_directory
+                "${PW64_ASSET_DIR}/promptfont"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${PW64_ROOT_DIR}/assets/promptfont/promptfont.ttf"
+                "${PW64_ROOT_DIR}/assets/promptfont/LICENSE.txt"
+                "${PW64_ASSET_DIR}/promptfont"
+        COMMENT "Staging frontend assets for EU build")
+    add_dependencies(Pilotwings64Recomp pw64_assets)
+endif()
+
+if(PW64_WITH_RECOMPILED)
+    if(PW64_WITH_RUNTIME AND UNIX AND NOT APPLE)
+        target_link_libraries(Pilotwings64Recomp PRIVATE
+            -Wl,--start-group pw64_recompiled librecomp -Wl,--end-group)
+    else()
+        target_link_libraries(Pilotwings64Recomp PRIVATE pw64_recompiled)
+    endif()
+    target_compile_definitions(Pilotwings64Recomp PRIVATE PW64_WITH_RECOMPILED=1)
+endif()
+
+message(STATUS "Pilotwings64Recomp (EU) configuration:")
+message(STATUS "  compiler          ${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}")
+message(STATUS "  patches           ${PW64_WITH_PATCHES}")
