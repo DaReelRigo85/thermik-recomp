@@ -132,7 +132,10 @@ SDL_GameController* find_controller_by_slot(int slot) {
         if (!SDL_IsGameController(i)) {
             continue;
         }
-        SDL_GameController* pad = SDL_GameControllerOpen(i);
+        SDL_GameController* pad = SDL_GameControllerFromInstanceID(SDL_JoystickGetDeviceInstanceID(i));
+        if (pad == nullptr) {
+            pad = SDL_GameControllerOpen(i);
+        }
         if (pad == nullptr || !SDL_GameControllerGetAttached(pad)) {
             continue;
         }
@@ -167,6 +170,9 @@ void read_sdl_pad(SDL_GameController* pad, uint16_t* buttons, float* x, float* y
     }
     if (SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_TRIGGERLEFT) > 8000) {
         *buttons |= BTN_Z;
+    }
+    if (SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > 8000) {
+        *buttons |= BTN_R;
     }
     const Sint16 cx = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_RIGHTX);
     const Sint16 cy = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_RIGHTY);
@@ -280,6 +286,16 @@ void pw64_player_switch(uint8_t* rdram, recomp_context* ctx) {
 void pw64_active_player(uint8_t* rdram, recomp_context* ctx) {
     (void)rdram;
     ctx->r2 = pw64::splitscreen::g_active_player;
+}
+
+void pw64_set_split_enabled(uint8_t* rdram, recomp_context* ctx) {
+    (void)rdram;
+    const char* env = std::getenv("PW64_SPLIT");
+    if (env != nullptr && env[0] != '\0') {
+        pw64::splitscreen::set_enabled(std::strcmp(env, "0") != 0);
+        return;
+    }
+    pw64::splitscreen::set_enabled(ctx->r4 != 0);
 }
 
 }  // extern "C"

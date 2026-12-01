@@ -82,4 +82,10 @@ symbols = [
     { name = "D_80367708", vram = 0x8036B878 },
     { name = "D_8036770C", vram = 0x8036B87C },
     { name = "D_8037DC84", vram = 0x80381E34 },
+    # EU title screen globals (verified from eu/pilotwings64.eu.elf)
+    { name = "gCurrentMusicId", vram = 0x803546A0 },
+    { name = "D_80350690", vram = 0x80354790 },
+    { name = "D_80350694", vram = 0x80354794 },
+    { name = "D_80378CE0", vram = 0x8037CE90 },
+    { name = "D_80378CE4", vram = 0x8037CE94 },
 ]

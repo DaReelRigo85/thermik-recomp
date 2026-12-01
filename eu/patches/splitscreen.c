@@ -7,9 +7,11 @@
 
 #include <uv_audio.h>
 #include <uv_chan.h>
+#include <uv_clocks.h>
 #include <uv_controller.h>
 #include <uv_dobj.h>
 #include <uv_environment.h>
+#include <uv_font.h>
 #include <uv_graphics.h>
 #include <uv_matrix.h>
 #include <uv_memory.h>
@@ -29,20 +31,27 @@
 #include "app/hud.h"
 #include "app/jumble_hopper.h"
 #include "app/level.h"
+#include "app/menu.h"
+#include "app/menu_utils.h"
 #include "app/proxanim.h"
 #include "app/results.h"
 #include "app/rocket_belt.h"
 #include "app/save.h"
 #include "app/skydiving.h"
 #include "app/snd.h"
+#include "app/spath.h"
 #include "app/task.h"
 #include "app/text_data.h"
 #include "app/title_screen.h"
+#include "app/user_paths.h"
 #include "app/wind_objects.h"
 #include "app/code_61A60.h"
+#include "app/code_66160.h"
 #include "app/code_7C4C0.h"
 #include "app/code_7FE00.h"
 #include "app/code_9A960.h"
+#include "app/code_A6000.h"
+#include "app/code_A64C0.h"
 #include "app/code_A8C30.h"
 #include "app/code_B2900.h"
 #include "app/code_D2B10.h"
@@ -1073,4 +1082,343 @@ RECOMP_PATCH s32 gameUpdateStateTestUpdate(Unk80362690* arg0) {
         arg0->unkA1 = 1;
     }
     return gameState;
+}
+
+// ---------------------------------------------------------------------------
+//  6. Native EU Title Screen Menu: add localized "2 Players / 2 Spieler / 2 Joueurs"
+// ---------------------------------------------------------------------------
+typedef struct {
+    s32 unk0;
+    s32 unk4;
+    s32 unk8;
+    s32 unkC;
+    s32 unk10;
+    s32 unk14;
+    s32 unk18;
+    s32 unk1C;
+    s32 unk20;
+    s32 unk24;
+    s32 unk28;
+    Mtx4F unk2C;
+    Mtx4F unk6C;
+    Mtx4F unkAC;
+    Mtx4F unkEC;
+    Mtx4F unk12C;
+    Mtx4F unk16C;
+    Mtx4F unk1AC;
+    Mtx4F unk1EC;
+    f32 unk22C;
+    f32 unk230;
+    f32 unk234;
+    f32 unk238;
+    f32 unk23C;
+    Unk8037DCA0* unk240[6];
+    u16 modelIds[6];
+    u8 unk264;
+    u8 unk265;
+    u8 unk266;
+} TitleScreenState;
+
+extern u8 D_80350690;
+extern s32 D_80350694;
+extern TitleScreenState* D_80378CE0;
+extern f32 D_80378CE4;
+
+extern void func_80342D2C(void);
+extern void func_803433A4(void);
+extern void func_80343B5C(void);
+extern void func_80343C44(void);
+extern void func_80343E84(void);
+extern void func_8034411C(void);
+
+// EU Font 6 bold glyph codes (verified directly from EU ROM text tables):
+// '0'-'9' = 0x70..0x79, 'A'-'Z' = 0x7A..0x93, 'a'-'z' = 0x94..0xAD, ' ' = 0x42
+#define EU_BOLD_D(d) (0x0070 + ((d) - '0'))
+#define EU_BOLD_U(c) (0x007A + ((c) - 'A'))
+#define EU_BOLD_L(c) (0x0094 + ((c) - 'a'))
+#define EU_SPACE     0x0042
+
+static s16 sTitle2P_EN[] = {
+    EU_BOLD_D('2'), EU_SPACE,
+    EU_BOLD_U('P'), EU_BOLD_L('l'), EU_BOLD_L('a'), EU_BOLD_L('y'),
+    EU_BOLD_L('e'), EU_BOLD_L('r'), EU_BOLD_L('s'),
+    0x0FFE, -1
+};
+
+static s16 sTitle2P_DE[] = {
+    EU_BOLD_D('2'), EU_SPACE,
+    EU_BOLD_U('S'), EU_BOLD_L('p'), EU_BOLD_L('i'), EU_BOLD_L('e'),
+    EU_BOLD_L('l'), EU_BOLD_L('e'), EU_BOLD_L('r'),
+    0x0FFE, -1
+};
+
+static s16 sTitle2P_FR[] = {
+    EU_BOLD_D('2'), EU_SPACE,
+    EU_BOLD_U('J'), EU_BOLD_L('o'), EU_BOLD_L('u'), EU_BOLD_L('e'),
+    EU_BOLD_L('u'), EU_BOLD_L('r'), EU_BOLD_L('s'),
+    0x0FFE, -1
+};
+
+static s32 sEuTitleMenuIds[3] = { 0x1A3, 0x1A3, 0x21 }; // GAMESTART, (2P slot), OPTION
+
+static s16* selectEuTitle2PLabel(void) {
+    s16* opt = textGetDataByIdx(0x21);
+    s16* start = textGetDataByIdx(0x1A3);
+    // German "Optionen" has 'e' (0x98) at index 6; EN/FR "Option" ends at index 6 (0xFFE)
+    if (opt != NULL && opt[6] == EU_BOLD_L('e')) {
+        return sTitle2P_DE;
+    }
+    // French "Commencer" starts with 'C' (0x7C)
+    if (start != NULL && start[0] == EU_BOLD_U('C')) {
+        return sTitle2P_FR;
+    }
+    return sTitle2P_EN;
+}
+
+RECOMP_PATCH void func_803427FC(void) {
+    Mtx4F sp58;
+    Camera* camera;
+    s32 musicId;
+
+    D_80378CE0 = (TitleScreenState*)_uvMemAllocAlign8(sizeof(TitleScreenState));
+    uvMemSet(D_80378CE0, 0, sizeof(TitleScreenState));
+    // Exact EU title screen sprites & positions (verified from eu/pilotwings64.eu.elf)
+    uvSprtProps(1,
+        SPRT_PROP_ENABLED(TRUE),
+        SPRT_PROP_POS(33, 150),
+        SPRT_PROP_BLIT(0x13),
+        SPRT_PROP_FAST_COPY(0),
+        SPRT_PROP_TRANSPARENT(1),
+        SPRT_PROP_END
+    );
+    uvSprtProps(3,
+        SPRT_PROP_ENABLED(TRUE),
+        SPRT_PROP_POS(270, 213),
+        SPRT_PROP_BLIT(0x14),
+        SPRT_PROP_END
+    );
+    uvSprtProps(4,
+        SPRT_PROP_ENABLED(TRUE),
+        SPRT_PROP_POS(33, 30),
+        SPRT_PROP_BLIT(0x28),
+        SPRT_PROP_END
+    );
+
+    camera = D_80362690->unkC[D_80362690->unk9C].unk70;
+    uvChan_80204BD4(camera->unk22C, 1, 1.0f);
+    uvChan_80204A8C(camera->unk22C, 1);
+    uvChanEnv(camera->unk22C, 0x17);
+    uvChan_80204C94(camera->unk22C, -0.8469626f, 0.8469626f, -0.5f, 0.5f, 1.0f, 4000.0f);
+    uvChan_80204AB0(camera->unk22C, 1, func_8034B6F8);
+    D_80378CE0->unk14 = spathLoadFile(0x43);
+    D_80378CE0->unk18 = spathLoadFile(0x44);
+    D_80378CE0->unk1C = spathLoadFile(0x45);
+    D_80378CE0->unk20 = spathLoadFile(0x46);
+    D_80378CE0->unk24 = spathLoadFile(0x47);
+    uvMat4SetIdentity(&camera->unk108);
+    spathUpdate(&camera->unk108, D_80378CE0->unk14, 0, 1.0f);
+    spathUpdate(&D_80378CE0->unk2C, D_80378CE0->unk18, 0, 1.0f);
+    spathUpdate(&D_80378CE0->unk6C, D_80378CE0->unk18, 0, 1.0f);
+    spathUpdate(&D_80378CE0->unkAC, D_80378CE0->unk18, 0, 1.0f);
+    spathUpdate(&D_80378CE0->unkEC, D_80378CE0->unk18, 0, 1.0f);
+    D_80378CE0->unk0 = uvDobjAllocIdx();
+    uvDobjModel(D_80378CE0->unk0, MODEL_CRESCENT_ISLAND_LOW_POLY);
+    uvMat4SetIdentity(&sp58);
+    uvDobjPosm(D_80378CE0->unk0, 0, &sp58);
+    D_80378CE0->unk4 = uvDobjAllocIdx();
+    uvDobjModel(D_80378CE0->unk4, MODEL_PILOTWINGS_LOGO_FEATHER);
+    uvDobjPosm(D_80378CE0->unk4, 0, &D_80378CE0->unk2C);
+    uvDobjState(D_80378CE0->unk4, 2);
+    D_80378CE0->unk8 = uvDobjAllocIdx();
+    uvDobjModel(D_80378CE0->unk8, MODEL_PILOTWINGS_3D_LOGO);
+    uvDobjPosm(D_80378CE0->unk8, 0, &D_80378CE0->unk6C);
+    uvDobjState(D_80378CE0->unk8, 2);
+    D_80378CE0->unkC = uvDobjAllocIdx();
+    uvDobjModel(D_80378CE0->unkC, MODEL_PILOTWINGS_LOGO_SIX);
+    uvDobjPosm(D_80378CE0->unkC, 0, &D_80378CE0->unkAC);
+    uvDobjState(D_80378CE0->unkC, 2);
+    D_80378CE0->unk10 = uvDobjAllocIdx();
+    uvDobjModel(D_80378CE0->unk10, MODEL_PILOTWINGS_LOGO_FOUR);
+    uvDobjPosm(D_80378CE0->unk10, 0, &D_80378CE0->unkEC);
+    uvDobjState(D_80378CE0->unk10, 2);
+
+    // 3-item main menu (shifted base Y from 60 -> 42 so top item aligns at y=96)
+    menuCreateItems(102, 42, 6, 1.0f, 1.0f, sEuTitleMenuIds, 3);
+    menuSetItem(1, selectEuTitle2PLabel());
+    if (pw64_split_enabled()) {
+        menu_8030B69C(1);
+    }
+    menuUtilSetColors(MENU_COLOR_SELECTED, 0xFF, 0xFF, 0);
+    menuUtilSetColors(MENU_COLOR_ITEM, 0xFF, 0xFF, 0xFF);
+    menuUtilSetColors(MENU_COLOR_GRAPHICS, 0xFF, 0xFF, 0);
+
+    D_80378CE0->unk265 = D_80350690;
+    D_80378CE0->unk266 = D_80350690;
+    uvaSeqSetTempo(110.0f);
+    if (D_80350690 != 0) {
+        D_80378CE0->unk23C = -0.5236f;
+        musicId = 0;
+        D_80378CE0->unk22C = 0.0f;
+        D_80378CE0->unk28 = 1;
+    } else {
+        D_80378CE0->unk23C = -0.17453f;
+        D_80378CE0->unk22C = 16.65f;
+        D_80378CE0->unk28 = 7;
+        func_80344258(1);
+        musicId = 1;
+    }
+    if (musicId != gCurrentMusicId) {
+        sndSetMusic(musicId);
+        sndSetMusicState(MUS_STATE_PLAY_SEQ);
+        func_8033FA88(0.75f);
+        func_8033FCD0(0xFFU);
+    }
+}
+
+RECOMP_PATCH s32 func_80343550(void) {
+    s32 temp_v0;
+    s32 gameState;
+
+    gameState = GAME_STATE_TITLE;
+    func_80313D74();
+    if (D_80350694 != 0 && D_80378CE0->unk28 < 7) {
+        demo_80323020();
+        if (demoButtonPress(D_80362690->unk9C, A_BUTTON | B_BUTTON | START_BUTTON) != 0) {
+            if (demoButtonPress(D_80362690->unk9C, A_BUTTON | START_BUTTON) != 0) {
+                sndPlaySfx(SFX_UI_CONFIRM);
+            } else if (demoButtonPress(D_80362690->unk9C, B_BUTTON) != 0) {
+                sndPlaySfx(SFX_UI_CANCEL);
+            }
+            if (D_80378CE0->unk264 != 0) {
+                gameState = GAME_STATE_FILE_MENU;
+            } else {
+                D_80378CE0->unk264 = 1;
+                D_80378CE0->unk23C = -0.17453f;
+                D_80378CE0->unk22C = 16.65f;
+                D_80378CE0->unk28 = 7;
+                func_803433A4();
+                if (gCurrentMusicId != 1) {
+                    sndSetMusicState(MUS_STATE_STOP_SEQ);
+                    sndSetMusic(BGM_THEME_LOOP);
+                    sndSetMusicState(MUS_STATE_PLAY_SEQ);
+                }
+                D_80378CE0->unk265 = 0;
+                D_80378CE0->unk266 = 0;
+            }
+        }
+    }
+
+    switch (D_80378CE0->unk28) {
+    case 1:
+        if (D_80378CE0->unk22C > 4.65f) {
+            D_80378CE0->unk28 = 2;
+        }
+        break;
+    case 2:
+        func_80342D2C();
+        D_80378CE0->unk234 = D_80378CE0->unk22C;
+        D_80378CE0->unk28 = 3;
+        D_80378CE0->unk23C = -0.17453f;
+        break;
+    case 3:
+        if (D_80378CE0->unk22C > 9.65f) {
+            D_80378CE0->unk28 = 4;
+            break;
+        }
+        break;
+    case 4:
+        func_803433A4();
+        D_80378CE0->unk238 = D_80378CE0->unk22C;
+        D_80378CE0->unk28 = 5;
+        break;
+    case 5:
+        if (D_80378CE0->unk22C > 14.65f) {
+            D_80378CE0->unk28 = 6;
+            break;
+        }
+        break;
+    case 6:
+        D_80378CE0->unk28 = 7;
+        D_80378CE0->unk230 = D_80378CE0->unk22C;
+        break;
+    case 8:
+        if (uvClkGetSec(UV_CLKID_APP) >= 1.0) {
+            gameState = GAME_STATE_FILE_MENU;
+        }
+        break;
+    }
+    if (D_80378CE0->unk28 > 0) {
+        func_80343B5C();
+    }
+    if (D_80378CE0->unk28 == 3) {
+        func_80343C44();
+    }
+    if (D_80378CE0->unk28 >= 5) {
+        func_80343E84();
+    }
+    if (D_80378CE0->unk28 >= 7) {
+        func_8034411C();
+    }
+    if (D_80378CE0->unk22C >= 16.65f && D_80378CE0->unk28 != 8) {
+        menuUtilSetSoundFlags(MENU_SOUND_CHANGE | MENU_SOUND_SELECT);
+        temp_v0 = menuCheckInputs();
+        if (temp_v0 == -3) {
+            D_80378CE0->unk22C = 16.65f;
+            D_80378CE4 = 0.0f;
+        }
+        switch (temp_v0) {
+        case 0: // 1P Start
+            pw64_set_split_enabled(0);
+            uvClkReset(UV_CLKID_APP);
+            D_80378CE0->unk28 = 8;
+            break;
+        case 1: // 2P Split-Screen
+            pw64_set_split_enabled(1);
+            uvClkReset(UV_CLKID_APP);
+            D_80378CE0->unk28 = 8;
+            break;
+        case 2: // Options
+            gameState = GAME_STATE_OPTIONS;
+            break;
+        case -1:
+            break;
+        }
+    }
+    D_80378CE0->unk22C += D_8034F854;
+    return gameState;
+}
+
+RECOMP_PATCH void introSceneRunner(void) {
+    Camera* camera = D_80362690->unkC[D_80362690->unk9C].unk70;
+    s32 sp30;
+
+    uvChan_80204FC4(camera->unk22C);
+    if (D_80378CE0->unk28 < 7) {
+        return;
+    }
+
+    uvSprtDraw(1);
+    uvSprtDraw(3);
+    if ((D_80378CE0->unk22C - D_80378CE0->unk230) <= 2.0f) {
+        sp30 = (s32)(((D_80378CE0->unk22C - D_80378CE0->unk230) * 80.0f) + 0.5f) * (1.0f / 2.0f);
+        if (sp30 < 0) {
+            sp30 = 0;
+        }
+        if (sp30 > 0x50) {
+            sp30 = 0x50;
+        }
+    } else {
+        sp30 = 0x50;
+    }
+
+    screenDrawBoxSetup();
+    screenDrawBox(25, 18, 290, 34, 0, 0, 0, sp30);
+    screenDrawBox(97, 58, 212, 118, 0, 0, 0, sp30);
+    func_802DFA18();
+    if (D_80378CE0->unk22C >= 16.65f) {
+        menuRender();
+    }
+
+    uvFontGenDlist();
+    uvSprtDraw(4);
 }

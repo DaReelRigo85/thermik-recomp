@@ -57,6 +57,10 @@ ignored = [
     "gameUpdateStateTestSetup",
     "gameUpdateStateTestUpdate",
     "func_802ECE94",
+    # EU 2-Player native title screen menu entry (eu/patches/splitscreen.c)
+    "func_803427FC",
+    "func_80343550",
+    "introSceneRunner",
 ]
 
 # _uvScDlistRecover writes SP_STATUS_REG to halt/reset RSP.
@@ -95,3 +99,27 @@ value = 0x3C014270 # lui $at, 0x4270 (60.0f)
 func = "__amHandleFrameMsg"
 vram = 0x80203FC8
 value = 0x0103082A # slt $at, $t0, $v1
+
+# Fix original N64 uninitialized stack variable `u8 sp5B` at 0x5B($sp) in
+# hangGliderMovementFrame (EU 0x802F20B0). When 0x5B($sp) is non-zero (which
+# happens whenever the caller's stack frame layout differs, e.g. split-screen),
+# glider stick steering is zeroed out and the left stick moves only the camera.
+[[patches.instruction]]
+func = "hangGliderMovementFrame"
+vram = 0x802F2158
+value = 0x24090000 # addiu $t1, $zero, 0 (was lbu $t1, 0x5B($sp))
+
+[[patches.instruction]]
+func = "hangGliderMovementFrame"
+vram = 0x802F224C
+value = 0x24090000 # addiu $t1, $zero, 0 (was lbu $t1, 0x5B($sp))
+
+[[patches.instruction]]
+func = "hangGliderMovementFrame"
+vram = 0x802F22E8
+value = 0x240F0000 # addiu $t7, $zero, 0 (was lbu $t7, 0x5B($sp))
+
+[[patches.instruction]]
+func = "hangGliderMovementFrame"
+vram = 0x802F22F4
+value = 0x240F0000 # addiu $t7, $zero, 0 (was lbu $t7, 0x5B($sp))

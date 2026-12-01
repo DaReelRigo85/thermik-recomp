@@ -8,6 +8,7 @@ s32 pw64_split_enabled(void);
 void pw64_player_switch(s32 player_idx);
 void pw64_players_sync(void);
 s32 pw64_active_player(void);
+void pw64_set_split_enabled(s32 enabled);
 
 /* Top/Bottom split-screen viewports (N64 y-up coordinates, 1-px seam at y=120). */
 #define SPLIT_P1_Y0 121
