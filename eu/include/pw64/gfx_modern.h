@@ -3,9 +3,6 @@
 
 #include <cstdint>
 
-struct _SDL_GameController;
-using SDL_GameController = _SDL_GameController;
-
 namespace pw64::gfx_modern {
 
 enum class Mode : uint32_t {
@@ -25,7 +22,7 @@ void on_config_finalized();
 
 // Polls the live Classic <-> Modern toggle hotkey (Keyboard F5, Controller L3).
 // Call once per frame on the main thread from poll_input().
-void poll_hotkey(SDL_GameController* primary_controller);
+void poll_hotkey();
 
 // Returns the currently active graphics mode.
 Mode current_mode();

@@ -23,10 +23,16 @@
 #include <string_view>
 #include <unordered_set>
 
+#if defined(__linux__)
+#   include <sys/syscall.h>
+#   include <unistd.h>
+#endif
+
 #include <SDL.h>
 
 #include <librecomp/config.hpp>
 #include <librecomp/mods.hpp>
+#include <recompinput/input_state.h>
 #include <recompui/config.h>
 #include <recompui/renderer.h>
 #include <ultramodern/config.hpp>
@@ -61,15 +67,13 @@ std::unordered_set<std::string> g_enabled_texture_packs;
 
 ultramodern::renderer::GraphicsConfig g_saved_modern_config{};
 bool g_has_saved_modern = false;
-bool g_finalized = false;
-bool g_updating_option = false;
+std::atomic<bool> g_finalized{ false };
+std::atomic<bool> g_updating_option{ false };
 
 std::atomic<uint32_t> g_mode{ static_cast<uint32_t>(Mode::Modern) };
 std::atomic<uint32_t> g_classic_aspect{ static_cast<uint32_t>(ClassicAspect::Original4x3) };
 std::atomic<uint32_t> g_classic_framerate{ static_cast<uint32_t>(ClassicFramerate::OriginalN64) };
 std::atomic<uint32_t> g_controller_hotkey{ static_cast<uint32_t>(ControllerHotkey::LeftStickClick) };
-
-recomp::config::Config* g_gfx_tab_config = nullptr;
 
 // Edge-detection state for live hotkeys (main thread only).
 bool g_prev_f5_down = false;
@@ -203,34 +207,12 @@ void apply_mode_internal(Mode target, bool capture_modern_if_leaving) {
     std::fflush(stderr);
 }
 
-bool is_any_controller_l3_pressed(SDL_GameController* primary) {
-    if (primary != nullptr && SDL_GameControllerGetAttached(primary)) {
-        if (SDL_GameControllerGetButton(primary, SDL_CONTROLLER_BUTTON_LEFTSTICK) != 0) {
-            return true;
-        }
-    }
-    const int count = SDL_NumJoysticks();
-    for (int i = 0; i < count; ++i) {
-        if (!SDL_IsGameController(i)) {
-            continue;
-        }
-        SDL_GameController* pad = SDL_GameControllerFromPlayerIndex(i);
-        if (pad != nullptr && SDL_GameControllerGetAttached(pad)) {
-            if (SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_LEFTSTICK) != 0) {
-                return true;
-            }
-        }
-    }
-    return false;
-}
-
 }  // namespace
 
 void init() {
     register_texture_pack_support();
 
     auto& gfx_tab = recompui::config::create_config_tab("GFX", kTabId, false);
-    g_gfx_tab_config = &gfx_tab;
 
     gfx_tab.add_enum_option(
         kOptMode,
@@ -277,12 +259,12 @@ void init() {
         kOptMode,
         [](recomp::config::ConfigValueVariant value, recomp::config::ConfigValueVariant,
            recomp::config::OptionChangeContext ctx) {
-            if (g_updating_option) {
+            if (g_updating_option.load()) {
                 return;
             }
             if (const uint32_t* v = std::get_if<uint32_t>(&value)) {
                 const Mode target = (*v == static_cast<uint32_t>(Mode::Classic)) ? Mode::Classic : Mode::Modern;
-                if (ctx == recomp::config::OptionChangeContext::Load || !g_finalized) {
+                if (ctx == recomp::config::OptionChangeContext::Load || !g_finalized.load()) {
                     g_mode.store(static_cast<uint32_t>(target));
                     return;
                 }
@@ -298,7 +280,7 @@ void init() {
            recomp::config::OptionChangeContext ctx) {
             if (const uint32_t* v = std::get_if<uint32_t>(&value)) {
                 g_classic_aspect.store(*v);
-                if (g_finalized && ctx == recomp::config::OptionChangeContext::Permanent &&
+                if (g_finalized.load() && ctx == recomp::config::OptionChangeContext::Permanent &&
                     current_mode() == Mode::Classic) {
                     apply_mode_internal(Mode::Classic, false);
                 }
@@ -311,7 +293,7 @@ void init() {
            recomp::config::OptionChangeContext ctx) {
             if (const uint32_t* v = std::get_if<uint32_t>(&value)) {
                 g_classic_framerate.store(*v);
-                if (g_finalized && ctx == recomp::config::OptionChangeContext::Permanent &&
+                if (g_finalized.load() && ctx == recomp::config::OptionChangeContext::Permanent &&
                     current_mode() == Mode::Classic) {
                     apply_mode_internal(Mode::Classic, false);
                 }
@@ -334,7 +316,7 @@ void on_config_finalized() {
         g_saved_modern_config = ultramodern::renderer::get_graphics_config();
         g_has_saved_modern = true;
     }
-    g_finalized = true;
+    g_finalized.store(true);
 
     Mode initial_mode = static_cast<Mode>(g_mode.load());
     if (const char* env = std::getenv("PW64_GFX_MODE")) {
@@ -354,17 +336,25 @@ void on_config_finalized() {
     }
 }
 
-void poll_hotkey(SDL_GameController* primary_controller) {
-    if (!g_finalized) {
+void poll_hotkey() {
+#if defined(__linux__)
+    static thread_local const bool s_is_main_thread =
+        (::getpid() == static_cast<pid_t>(::syscall(SYS_gettid)));
+    if (!s_is_main_thread) {
+        return;
+    }
+#endif
+    if (!g_finalized.load()) {
         return;
     }
 
-    const Uint8* keys = SDL_GetKeyboardState(nullptr);
-    const bool f5_down = (keys != nullptr) && (keys[SDL_SCANCODE_F5] != 0);
+    const bool f5_down = recompinput::get_input_digital(
+        0, recompinput::InputField::keyboard(SDL_SCANCODE_F5));
 
     bool l3_down = false;
     if (static_cast<ControllerHotkey>(g_controller_hotkey.load()) == ControllerHotkey::LeftStickClick) {
-        l3_down = is_any_controller_l3_pressed(primary_controller);
+        l3_down = recompinput::get_input_digital(
+            0, recompinput::InputField::controller_digital(SDL_CONTROLLER_BUTTON_LEFTSTICK));
     }
 
     const bool f5_pressed = f5_down && !g_prev_f5_down;
@@ -384,11 +374,15 @@ Mode current_mode() {
 void set_mode(Mode mode, bool persist) {
     apply_mode_internal(mode, true);
 
-    if (persist && g_gfx_tab_config != nullptr) {
-        g_updating_option = true;
-        g_gfx_tab_config->update_option_value(kOptMode, static_cast<uint32_t>(mode));
-        g_gfx_tab_config->save_config();
-        g_updating_option = false;
+    if (persist && g_finalized.load()) {
+        g_updating_option.store(true);
+        try {
+            auto& cfg = recompui::config::get_config(kTabId);
+            cfg.update_option_value(kOptMode, static_cast<uint32_t>(mode));
+            cfg.save_config();
+        } catch (...) {
+        }
+        g_updating_option.store(false);
     }
 }
 
