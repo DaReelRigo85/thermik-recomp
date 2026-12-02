@@ -12,6 +12,7 @@
 #include <uv_dobj.h>
 #include <uv_environment.h>
 #include <uv_font.h>
+#include <uv_geometry.h>
 #include <uv_graphics.h>
 #include <uv_matrix.h>
 #include <uv_memory.h>
@@ -33,6 +34,7 @@
 #include "app/level.h"
 #include "app/menu.h"
 #include "app/menu_utils.h"
+#include "app/pads.h"
 #include "app/proxanim.h"
 #include "app/results.h"
 #include "app/rocket_belt.h"
@@ -41,6 +43,7 @@
 #include "app/snd.h"
 #include "app/spath.h"
 #include "app/task.h"
+#include "app/test_menu.h"
 #include "app/text_data.h"
 #include "app/title_screen.h"
 #include "app/user_paths.h"
@@ -63,6 +66,8 @@ s32 gSplitActive = 0;
 s32 gSplitRenderPlayer = -1;
 
 static u8 sPlayerDone[2];
+static s32 sSkyBelowLoaded = 0;
+static f32 sCannonLandTimer = 0.0f;
 static u8 sP2VehicleData[0x740] __attribute__((aligned(16)));
 static Camera sP2Camera __attribute__((aligned(16)));
 static Unk80364210 sP2Results __attribute__((aligned(16)));
@@ -111,14 +116,40 @@ extern s32 D_8034F164;
 extern f32 D_8034F850;
 extern f32 D_8034F854;
 extern u8 D_8037DC84;
+extern HUDState sHudState;
+extern u8 D_80359A84;
+extern s32 D_80359A88[4];
+extern s32 D_80359A98[4];
+extern s32 D_80359AA8;
+extern s32 D_80359AAC;
+extern s32 D_80371960;
+extern Unk80371970 D_80371970[4];
 
-// Helpers declared in game.c / pause / gyrocopter / snd
+// Verified EU text IDs (from eu/pilotwings64.eu.elf; differ from US text_data.h)
+#define EU_TEXT_START     0x00B0
+#define EU_TEXT_LAND_NOW  0x0148
+#define EU_TEXT_CANON_1   0x014F
+#define EU_TEXT_CANON_2   0x0024
+#define EU_TEXT_CANON_3   0x00D2
+#define EU_TEXT_C_MISS    0x00A4
+#define EU_TEXT_C_POINTS  0x01B9
+#define EU_TEXT_C_PERFECT 0x00B2
+
+// Helpers declared in game.c / pause / gyrocopter / hud / snd / cannonball
 void func_802EBBC8(Unk80362690* arg0);
 s32 func_8032CF28(Unk80362690* arg0);
 void func_8032CC44(Unk80362690* arg0);
 void func_8032D51C(s32 arg0);
 void func_8033E3A8(s32 arg0);
 void func_802F50CC(GyrocopterData* arg0);
+s32 cannonEndAllTgts(CannonballData* cbData);
+void hud_8031A378(void);
+void hudDrawRect(s32 x, s32 y, s32 width, s32 height, s32 penWidth, u8 r, u8 g, u8 b, u8 a);
+void hudDrawRadar(s32 x, s32 y, f32 xOff, f32 yOff, f32 heading, f32 pitch, HUDRadar* radar);
+void hudDrawAimReticle(s32 x, s32 y, s32 flag);
+void hudSeaLevel(s32 x, s32 y, s32 alt);
+void hudDrawAltimeter(s32 x, s32 y, s32 altitude);
+void hudDrawSpeed(s32 x, s32 y, s32 speed, s32 highlightLowSpeed);
 
 // ---------------------------------------------------------------------------
 //  1. Enlarged matrix stack (350 -> 2048 matrices per framebuffer)
@@ -403,6 +434,7 @@ static s32 isSplitSupportedVehicle(u8 veh) {
     return (veh == VEHICLE_HANG_GLIDER) ||
            (veh == VEHICLE_ROCKET_BELT) ||
            (veh == VEHICLE_GYROCOPTER) ||
+           (veh == VEHICLE_SKY_DIVING) ||
            (veh == VEHICLE_BIRDMAN) ||
            (veh == VEHICLE_JUMBLE_HOPPER);
 }
@@ -421,6 +453,8 @@ RECOMP_PATCH s32 gameUpdateStateTestSetup(Unk80362690* arg0) {
     gSplitRenderPlayer = -1;
     sPlayerDone[0] = 0;
     sPlayerDone[1] = 0;
+    sSkyBelowLoaded = 0;
+    sCannonLandTimer = 0.0f;
 
     uvGfxClearScreen(0x00, 0x00, 0x00, 0xFF);
     uvGfxBegin();
@@ -459,6 +493,7 @@ RECOMP_PATCH s32 gameUpdateStateTestSetup(Unk80362690* arg0) {
         Mtx4F* startMat = NULL;
         f32 p2OffsetX = 6.0f;
         u16 bgmId = BGM_HANG_GLIDER;
+        u16 savedTerraId = arg0->terraId;
         u8 veh = temp_s0->veh;
         s32 p;
 
@@ -478,7 +513,7 @@ RECOMP_PATCH s32 gameUpdateStateTestSetup(Unk80362690* arg0) {
                 temp_s0->unk74 = &sP2Results;
             }
             func_8034B5E0((u8)p, temp_s0->unk70);
-            uvChanTerra((u8)p, arg0->terraId);
+            uvChanTerra((u8)p, savedTerraId);
             uvChanEnv((u8)p, arg0->envId);
 
             // Keep contIdx = 0 for both players so D_80362690->unkC[contIdx] never overflows!
@@ -509,6 +544,16 @@ RECOMP_PATCH s32 gameUpdateStateTestSetup(Unk80362690* arg0) {
                 startMat = &D_803676F8->unk10;
                 p2OffsetX = 3.0f;
                 bgmId = BGM_ROCKET_BELT;
+                sp28 = 0.5f;
+                break;
+            case VEHICLE_SKY_DIVING:
+                arg0->terraId = savedTerraId;
+                D_80367700 = (SkyDivingData*)temp_s0->vehicleData;
+                skydivingLoadLevel(0, temp_s0->pilot, D_80367700, temp_s0->unk70);
+                skydivingEnterLeave(D_80367700);
+                startMat = &D_80367700->unk10;
+                p2OffsetX = 6.0f;
+                bgmId = BGM_SKYDIVING;
                 sp28 = 0.5f;
                 break;
             case VEHICLE_BIRDMAN:
@@ -543,7 +588,7 @@ RECOMP_PATCH s32 gameUpdateStateTestSetup(Unk80362690* arg0) {
             }
             hudInit();
             camera_802D4DE8(temp_s0->unk70, 0);
-            hudText_8031D8E0(TEXT_START, 1.5f, 8.0f);
+            hudText_8031D8E0(EU_TEXT_START, 1.5f, 8.0f);
             func_8032B508(temp_s0->unk74);
         }
 
@@ -629,7 +674,7 @@ RECOMP_PATCH s32 gameUpdateStateTestSetup(Unk80362690* arg0) {
     hudInit();
     camera_802D4DE8(temp_s0->unk70, 0);
     if (arg0->unkA2 == 0) {
-        hudText_8031D8E0(TEXT_START, 1.5f, 8.0f);
+        hudText_8031D8E0(EU_TEXT_START, 1.5f, 8.0f);
     }
     arg0->unkA1 = 0;
     func_8032B508(temp_s0->unk74);
@@ -666,6 +711,14 @@ RECOMP_PATCH void func_802ECE94(Unk80362690* arg0) {
             case VEHICLE_ROCKET_BELT:
                 rocketBeltEnterLeave(temp_s0->vehicleData);
                 func_80325100(temp_s0->vehicleData);
+                break;
+            case VEHICLE_CANNONBALL:
+                cannonLevelEnterLeave(temp_s0->vehicleData);
+                cannonEndTarget(temp_s0->vehicleData);
+                break;
+            case VEHICLE_SKY_DIVING:
+                skydivingEnterLeave(temp_s0->vehicleData);
+                func_8032FE4C(temp_s0->vehicleData);
                 break;
             case VEHICLE_JUMBLE_HOPPER:
                 jumbleHopperEnterLeave(temp_s0->vehicleData);
@@ -826,6 +879,20 @@ static s32 splitVehicleUpdate(Unk80362690* arg0) {
                 func_802EDAF0(sp6C, &D_803676F8->unk10, D_803676F8->unk10.m[3][2], D_803676F8->unk1F4, D_803676F8->unk114,
                               D_803676F8->unkF8, D_803676F8->unk8, D_803676F8->unk4, D_803676F8->unk91, D_803676F8->unkE8, sp6B);
                 break;
+            case VEHICLE_SKY_DIVING:
+                D_80367700 = (SkyDivingData*)sp6C->vehicleData;
+                skydivingMovementFrame(D_80367700, arg0->state);
+                switch (D_80367700->unk70) {
+                case 0:
+                case 1:
+                case 4:
+                case 5: sp6B = 1; break;
+                case 2: sp6B = 5; break;
+                case 3: sp6B = 4; break;
+                }
+                func_802EDAF0(sp6C, &D_80367700->unk10, D_80367700->unk10.m[3][2], D_80367700->unk16C, D_80367700->unk2C4, 1.0f,
+                              D_80367700->unk8, D_80367700->unk4, 0, D_80367700->unkB8, sp6B);
+                break;
             case VEHICLE_JUMBLE_HOPPER:
                 D_80367708 = (JumbleHopperData*)sp6C->vehicleData;
                 jumbleHopperMovementFrame(D_80367708, arg0->state);
@@ -902,9 +969,12 @@ static s32 splitVehicleUpdate(Unk80362690* arg0) {
         pw64_player_switch(p);
         gSplitRenderPlayer = p;
         func_8034B624(arg0->unkC[0].unk70);
+        // Draw the 2px center divider inside each half's framebuffer pair under a
+        // full-height wide scissor so RT64 sees a 4:3 fbPair.scissorRect (adjustRatio=true)
+        // for BOTH P1 and P2, keeping 2D HUD sprites/fonts unstretched in widescreen.
+        splitRenderDivider();
     }
     gSplitRenderPlayer = -1;
-    splitRenderDivider();
 
     gSPEndDisplayList(gGfxDisplayListHead++);
     gGfxDisplayListHead = savedHead;
@@ -994,7 +1064,7 @@ static s32 splitVehicleUpdate(Unk80362690* arg0) {
     taskGet_80345CC0(&sp64, &sp60);
     if ((sp64 > 0.0f) && (sp64 < D_8034F850) && (arg0->unkA0 != 0)) {
         if ((sp6C->unkA != 3) && (sp6C->unkA != 4)) {
-            hudText_8031D8E0(TEXT_LAND_MOW, 1.5f, 8.0f);
+            hudText_8031D8E0(EU_TEXT_LAND_NOW, 1.5f, 8.0f);
             sndPlaySfx(SFX_UI_HUD_CHIME);
             taskDeinit();
             arg0->unkA0 = 0;
@@ -1028,6 +1098,9 @@ RECOMP_PATCH s32 gameUpdateStateTestUpdate(Unk80362690* arg0) {
     GyrocopterData* sp40;
 
     if (gSplitActive) {
+        if (arg0->unkC[0].veh == VEHICLE_CANNONBALL) {
+            return cannonFrame802D7B7C(arg0);
+        }
         return splitVehicleUpdate(arg0);
     }
 
@@ -1238,7 +1311,7 @@ RECOMP_PATCH s32 gameUpdateStateTestUpdate(Unk80362690* arg0) {
     taskGet_80345CC0(&sp64, &sp60);
     if ((sp64 > 0.0f) && (sp64 < D_8034F850) && (arg0->unkA0 != 0)) {
         if ((sp6C->unkA != 3) && (sp6C->unkA != 4)) {
-            hudText_8031D8E0(TEXT_LAND_MOW, 1.5f, 8.0f);
+            hudText_8031D8E0(EU_TEXT_LAND_NOW, 1.5f, 8.0f);
             sndPlaySfx(SFX_UI_HUD_CHIME);
             taskDeinit();
             arg0->unkA0 = 0;
@@ -1588,4 +1661,976 @@ RECOMP_PATCH void introSceneRunner(void) {
 
     uvFontGenDlist();
     uvSprtDraw(4);
+}
+
+// ---------------------------------------------------------------------------
+//  9. Phase 3b: Skydiving per-channel cloud transition (verified EU level IDs)
+// ---------------------------------------------------------------------------
+RECOMP_PATCH void skydivingBelow(SkyDivingData* sdData) {
+    s32 envId;
+    s32 i;
+    u16 terra = sdData->unk310;
+    s32 loadLevel = (!gSplitActive) || (!sSkyBelowLoaded);
+
+    camera_802D45C4(sdData->camera, sdData->unk58);
+    sdData->unk160.x = 0.0f;
+    sdData->unk160.y = 0.0f;
+    sdData->unk160.z = 0.0f;
+    sdData->unk10.m[3][2] = 1000.0f;
+    uvChanTerra(sdData->camera->unk22C, terra);
+
+    // Exact EU uvLevelAppend file IDs (verified from eu/pilotwings64.eu.elf @ 0x803353F8)
+    if (terra == 3) {
+        if (loadLevel) {
+            uvLevelAppend(0xAE);
+        }
+        envId = 0x0D;
+    } else if (terra == 1) {
+        if (loadLevel) {
+            uvLevelAppend(0xA9);
+        }
+        envId = 0x08;
+    } else if (terra == 7) {
+        if (loadLevel) {
+            uvLevelAppend(0xB4);
+        }
+        envId = 0x13;
+    } else if (terra == 0) {
+        if (loadLevel) {
+            uvLevelAppend(0xA4);
+        }
+        envId = 0x03;
+    } else {
+        _uvDebugPrintf("sdive_below: undefined environment\n");
+        envId = 0xFFFF;
+    }
+
+    if (envId != 0xFFFF) {
+        uvChanEnv(sdData->camera->unk22C, envId);
+    }
+
+    for (i = 0; i < 3; i++) {
+        if (D_80371970[i].unk0 != 0xFFFF) {
+            uvDobjModel(D_80371970[i].unk0, 0xFFFF);
+            D_80371970[i].unk0 = 0xFFFF;
+        }
+        if (sdData->shadowObjId != 0xFFFF) {
+            uvDobjModel(sdData->shadowObjId, 0xFFFF);
+        }
+    }
+
+    sdData->unk258 = 0;
+    sdData->unk264 = sdData->unk10.m[3][2] * 0.05f;
+    if (loadLevel) {
+        D_80362690->terraId = terra;
+        padsLoad();
+        level_8030B868();
+        sSkyBelowLoaded = 1;
+    }
+    hud_8031A378();
+
+    if (D_80371960 != 0x32) {
+        for (i = 0; i < 3; i++) {
+            hud_8031A8E0(D_80371970[i].unk70);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+//  10. Phase 3b: Simultaneous 2-Player Split-Screen Cannonball
+// ---------------------------------------------------------------------------
+static void splitCannonPlaceP2(CannonballData* cb, Camera* cam) {
+    uvMat4LocalTranslate(&cb->unk58, 4.0f, 0.0f, 0.0f);
+    uvDobjPosm(cb->unk54, 0, &cb->unk58);
+    uvMat4Copy(&cb->unk14, &cb->unk58);
+    uvDobjPosm(cb->objId, 0, &cb->unk14);
+    camera_802D4ECC(cam, &cb->unk14);
+}
+
+static void splitCannonScorePlayer(Unk80362690_Unk0* slot, CannonballData* cb) {
+    Unk80364210* res;
+    u8 hit = (cb->unkD5 == 2) ? 1 : 0;
+    s32 points;
+
+    res = func_8032BE10();
+    if (hit) {
+        res->unk0 = cb->unk4;
+        func_8032B560(slot->unk74, slot->cls, slot->test, slot->veh);
+        points = slot->unk74->unk40[slot->cls].unk0[slot->test][slot->veh].unk4;
+        if ((D_80359A88[cb->unkC] < points) || (points == 0x7F)) {
+            D_80359A88[cb->unkC] = points;
+        }
+        slot->unk74->unk40[slot->cls].unk0[slot->test][slot->veh].unk4 = D_80359A88[cb->unkC];
+    } else {
+        if (slot->unk74->unk40[slot->cls].unk0[slot->test][slot->veh].unk4 == 0x7F) {
+            slot->unk74->unk40[slot->cls].unk0[slot->test][slot->veh].unk4 = 0;
+        }
+        points = 0;
+    }
+
+    if (!hit) {
+        hudText_8031D8E0(EU_TEXT_C_MISS, 2.5f, 8.0f);
+    } else {
+        textFmtIntAt(textGetDataByIdx(EU_TEXT_C_POINTS), points, 2, 0);
+        hudText_8031D8E0(EU_TEXT_C_POINTS, 2.5f, 8.0f);
+        if (points == 25) {
+            hudWarningText(EU_TEXT_C_PERFECT, 2.5f, 8.0f);
+            sndPlaySfx(SFX_GOAL_GONG);
+        } else {
+            sndPlaySfx(0x36);
+        }
+    }
+}
+
+RECOMP_PATCH s32 cannonLoad802D77D8(Unk80362690* arg0, CannonballData* cbData) {
+    s32 i;
+    Mtx4F sp3C;
+    Unk80362690_Unk0* temp_s1;
+    s32 wantSplit;
+
+    temp_s1 = &arg0->unkC[arg0->unk9C];
+    gSplitActive = 0;
+    gSplitRenderPlayer = -1;
+    sPlayerDone[0] = 0;
+    sPlayerDone[1] = 0;
+    sCannonLandTimer = 0.0f;
+
+    if (temp_s1->test == 0) {
+        D_80359AAC = levelGetTotalPoints(temp_s1->unk74, temp_s1->cls, temp_s1->veh);
+        D_80359AA8 = 0;
+        for (i = 0; i < 4; i++) {
+            D_80359A98[i] = testGetPointCount(temp_s1->unk74, temp_s1->cls, i, temp_s1->veh);
+            temp_s1->unk74->unk40[temp_s1->cls].unk0[i][temp_s1->veh].unk2C = 0x7F;
+            temp_s1->unk74->unk40[temp_s1->cls].unk0[i][temp_s1->veh].unk4 = 0x7F;
+        }
+    }
+
+    envSoundInit();
+    sndSetMusicState(MUS_STATE_STOP_SEQ);
+    hud_8031DAA8(0, 0.0f);
+    temp_s1->test = 0;
+    proxAnimDispatchInit();
+    taskInitTest(temp_s1->cls, temp_s1->veh, temp_s1->test, &arg0->map, &arg0->terraId, &arg0->envId);
+    levelLoad(arg0->map, temp_s1->pilot, temp_s1->veh, 1);
+    hudInit();
+    hud_8031A2CC();
+    taskLoad();
+    windObjLoad();
+    uvChanTerra(temp_s1->unk70->unk22C, arg0->terraId);
+    uvEnvFunc(arg0->envId, 0, env_802E0CF0);
+
+    wantSplit = pw64_split_enabled() && !arg0->unkA4 && (arg0->unkA2 == 0);
+    if (wantSplit) {
+        s32 p;
+
+        pw64_players_sync();
+        for (p = 0; p < 2; p++) {
+            CannonballData* cb;
+
+            pw64_player_switch(p);
+            temp_s1 = &arg0->unkC[0];
+            if (p == 0) {
+                temp_s1->vehicleData = D_80362748[0];
+                temp_s1->unk70 = &D_80362E88[0];
+                temp_s1->unk74 = &D_80364210[0];
+            } else {
+                temp_s1->vehicleData = sP2VehicleData;
+                temp_s1->unk70 = &sP2Camera;
+                temp_s1->unk74 = &sP2Results;
+            }
+            func_8034B5E0((u8)p, temp_s1->unk70);
+            uvChanTerra((u8)p, arg0->terraId);
+            uvChanEnv((u8)p, arg0->envId);
+
+            for (i = 0; i < 4; i++) {
+                if (p == 1) {
+                    temp_s1->unk74->unk40[temp_s1->cls].unk0[i][temp_s1->veh].unk2C = 0x7F;
+                }
+                temp_s1->unk74->unk40[temp_s1->cls].unk0[i][temp_s1->veh].unk4 = 0x7F;
+                D_80359A88[i] = 0;
+            }
+
+            cb = (CannonballData*)temp_s1->vehicleData;
+            D_803676FC = cb;
+            cannonLoadLevel(0, temp_s1->pilot, cb, temp_s1->unk70);
+            cannonLevelEnterLeave(cb);
+            cb->unkC = 0;
+            cb->unkE = 0;
+            applySplitViewport(temp_s1->unk70, p);
+            if (p == 1) {
+                splitCannonPlaceP2(cb, temp_s1->unk70);
+            }
+            uvMat4Copy(&sp3C, &cb->unk14);
+            uvMat4RotateAxis(&sp3C, 1.5707961f, 'x');
+            func_802EDD9C(temp_s1, &sp3C);
+            hudInit();
+            hud_8031A2CC();
+            camera_802D4DE8(temp_s1->unk70, 0);
+            func_8032B508(temp_s1->unk74);
+            D_80359A84 = 0;
+            hudWarningText(EU_TEXT_CANON_1, 1.5f, 8.0f);
+        }
+
+        pw64_player_switch(0);
+        gSplitActive = 1;
+        func_80313E0C(0.0f);
+        fdrSetBlen(1.0f);
+        fdr_802E68B0(1);
+        sndSetMusic(BGM_CANNONBALL);
+        sndSetMusicState(MUS_STATE_PLAY_SEQ);
+        func_8033FCD0(VEHICLE_CANNONBALL);
+        uvEventPost(0xB, 0);
+        return GAME_STATE_TEST_UPDATE;
+    }
+
+    // ---- Original single-player path ----
+    func_8034B5E0(temp_s1->unk70->unk22C, temp_s1->unk70);
+    for (i = 0; i < 4; i++) {
+        temp_s1->unk74->unk40[temp_s1->cls].unk0[i][temp_s1->veh].unk4 = 0x7F;
+    }
+    temp_s1->vehicleData = cbData;
+    cannonLoadLevel(arg0->unk9C, temp_s1->pilot, cbData, temp_s1->unk70);
+    cannonLevelEnterLeave(cbData);
+    cbData->unkC = 0;
+    cbData->unkE = 0;
+    for (i = 0; i < 4; i++) {
+        D_80359A88[i] = 0;
+    }
+    uvMat4Copy(&sp3C, &cbData->unk14);
+    uvMat4RotateAxis(&sp3C, 1.5707961f, 'x');
+    func_802EDD9C(temp_s1, &sp3C);
+    camera_802D4DE8(temp_s1->unk70, 0);
+    func_8032B508(temp_s1->unk74);
+    func_80313E0C(0.0f);
+    fdrSetBlen(1.0f);
+    fdr_802E68B0(1);
+    sndSetMusic(BGM_CANNONBALL);
+    sndSetMusicState(MUS_STATE_PLAY_SEQ);
+    func_8033FCD0(temp_s1->veh);
+    uvEventPost(0xB, 0);
+    D_80359A84 = 0;
+    hudWarningText(EU_TEXT_CANON_1, 1.5f, 8.0f);
+    return GAME_STATE_TEST_UPDATE;
+}
+
+RECOMP_PATCH s32 cannonFrame802D7B7C(Unk80362690* arg0) {
+    Unk80362690_Unk0* temp_s0;
+    CannonballData* temp_s1;
+    Mtx4F sp58;
+    f32 sp54;
+    s32 sp50;
+    s32 temp_v0;
+    s32 i;
+
+    if (gSplitActive) {
+        s32 p;
+        Gfx* savedHead;
+        Gfx* subDL;
+
+        sp50 = GAME_STATE_TEST_UPDATE;
+        pw64_player_switch(0);
+        uvEventPost(0xE, 0);
+        env_802E15F0();
+        proxAnimUpdate();
+        func_80313D74();
+
+        for (p = 0; p < 2; p++) {
+            pw64_player_switch(p);
+            temp_s0 = &arg0->unkC[0];
+            temp_s1 = (CannonballData*)temp_s0->vehicleData;
+            D_803676FC = temp_s1;
+
+            if (!sPlayerDone[p]) {
+                cannonMovementFrame(temp_s1, arg0->state);
+                if (temp_s1->unkD4 != 0) {
+                    uvMat4Copy(&sp58, &temp_s1->unk14);
+                    uvMat4RotateAxis(&sp58, 1.5707961f, 'x');
+                } else {
+                    uvMat4Copy(&sp58, &temp_s1->unk58);
+                    uvMat4RotateAxis(&sp58, temp_s1->zAxis, 'z');
+                    uvMat4RotateAxis(&sp58, temp_s1->xAxis, 'x');
+                }
+                func_802EDAF0(temp_s0, &sp58, temp_s1->unk120, temp_s1->unk1D0, 0.0f, 1.0f,
+                              temp_s1->unk4, temp_s1->unk8, 0, temp_s1->unk11C, 1);
+                if (temp_s1->unkD4 == 2) {
+                    sPlayerDone[p] = 1;
+                    splitCannonScorePlayer(temp_s0, temp_s1);
+                }
+            } else {
+                cannonPilotLand(temp_s1);
+            }
+            func_8033F6F8(&temp_s0->unk70->unk108, &temp_s0->unk2C);
+        }
+
+        pw64_player_switch(0);
+        uvEventPost(0x16, 0);
+        taskFrameUpdate(&arg0->unkC[0].unk2C, arg0->unkC[0].unk20);
+
+        // Render both Cannonball views into extended-RDRAM sub-DL
+        uvGfxBegin();
+        subDL = sSplitDL[gGfxFbIndex];
+        gSPDisplayList(gGfxDisplayListHead++, subDL);
+        savedHead = gGfxDisplayListHead;
+        gGfxDisplayListHead = subDL;
+
+        for (p = 0; p < 2; p++) {
+            pw64_player_switch(p);
+            gSplitRenderPlayer = p;
+            func_8034B624(arg0->unkC[0].unk70);
+            splitRenderDivider();
+        }
+        gSplitRenderPlayer = -1;
+
+        gSPEndDisplayList(gGfxDisplayListHead++);
+        gGfxDisplayListHead = savedHead;
+        uvGfxEnd();
+
+        pw64_player_switch(0);
+        temp_s0 = &arg0->unkC[0];
+
+        // Pause menu (P1 START)
+        if (demoButtonPress(0, START_BUTTON) != 0) {
+            gSplitRenderPlayer = -1;
+            restoreFullViewport(temp_s0->unk70);
+            uvEventPost(0x12, 0);
+            sp54 = D_8034F850;
+            temp_v0 = func_8032CF28(arg0);
+            switch (temp_v0) {
+            case 0:
+                applySplitViewport(temp_s0->unk70, 0);
+                break;
+            case 1:
+                uvEventPost(0x17, 0);
+                func_8032CC44(arg0);
+                uvEventPost(0x18, 0);
+                applySplitViewport(temp_s0->unk70, 0);
+                break;
+            case 2:
+                func_802ECE94(arg0);
+                sp50 = GAME_STATE_TEST_SETUP;
+                break;
+            case 3:
+                D_8037DC84 = 1;
+                for (i = 0; i < 4; i++) {
+                    temp_s0->unk74->unk40[temp_s0->cls].unk0[i][temp_s0->veh].unk2C = D_80359A98[i];
+                    temp_s0->unk74->unk40[temp_s0->cls].unk0[i][temp_s0->veh].unk4 = 0;
+                }
+                temp_s0->test = 0;
+                func_802ECE94(arg0);
+                sp50 = GAME_STATE_TEST_DETAILS;
+                break;
+            }
+            D_8034F850 = sp54;
+            uvEventPost(0x13, 0);
+            if (sp50 != GAME_STATE_TEST_UPDATE) {
+                return sp50;
+            }
+        }
+
+        // Advance shot / target once BOTH players have landed and 3.0s elapsed
+        if (sPlayerDone[0] && sPlayerDone[1]) {
+            if (sCannonLandTimer == 0.0f) {
+                sCannonLandTimer = D_8034F850 + 3.0f;
+            }
+            if (D_8034F850 >= sCannonLandTimer) {
+                CannonballData* cb0 = (CannonballData*)arg0->unkC[0].vehicleData;
+                u16 nextShot = cb0->unkE + 1;
+                u16 nextTgt = cb0->unkC;
+
+                sCannonLandTimer = 0.0f;
+                sPlayerDone[0] = 0;
+                sPlayerDone[1] = 0;
+
+                if (nextShot > 2) {
+                    nextShot = 0;
+                    nextTgt++;
+                }
+
+                if (nextTgt >= 4) {
+                    // All 4 targets completed: tear down P2, restore P1, enter Cannonball results
+                    pw64_player_switch(1);
+                    cannonLevelEnterLeave((CannonballData*)arg0->unkC[0].vehicleData);
+                    cannonEndTarget((CannonballData*)arg0->unkC[0].vehicleData);
+                    hudText_8031D8E0(-1, 0.0f, 0.0f);
+                    hudWarningText(-1, 0.0f, 0.0f);
+                    uvChan_80204A8C(1, 0);
+
+                    pw64_player_switch(0);
+                    restoreFullViewport(arg0->unkC[0].unk70);
+                    gSplitActive = 0;
+                    gSplitRenderPlayer = -1;
+                    arg0->unkC[0].test = 0;
+                    cannonEndAllTgts(cb0);
+                    hudText_8031D8E0(-1, 0.0f, 0.0f);
+                    hudWarningText(-1, 0.0f, 0.0f);
+                    return GAME_STATE_RESULTS_CB;
+                } else if (nextTgt != cb0->unkC) {
+                    // Next target: reload level & respawn both cannons side-by-side
+                    uvEventPost(0x19, 0);
+                    envSoundInit();
+
+                    for (p = 1; p >= 0; p--) {
+                        pw64_player_switch(p);
+                        cannonLevelEnterLeave((CannonballData*)arg0->unkC[0].vehicleData);
+                        cannonEndTarget((CannonballData*)arg0->unkC[0].vehicleData);
+                    }
+                    taskDeinitLevel();
+                    windObjDeinit();
+                    proxAnimDispatchInit();
+                    level_8030BA60();
+
+                    pw64_player_switch(0);
+                    temp_s0 = &arg0->unkC[0];
+                    temp_s0->test = (u8)nextTgt;
+                    taskInitTest(temp_s0->cls, temp_s0->veh, temp_s0->test, &arg0->map, &arg0->terraId, &arg0->envId);
+                    levelLoad(arg0->map, temp_s0->pilot, temp_s0->veh, 1);
+                    taskLoad();
+                    windObjLoad();
+                    uvEnvFunc(arg0->envId, 0, env_802E0CF0);
+
+                    for (p = 0; p < 2; p++) {
+                        CannonballData* cb;
+
+                        pw64_player_switch(p);
+                        temp_s0 = &arg0->unkC[0];
+                        temp_s0->test = (u8)nextTgt;
+                        cb = (CannonballData*)temp_s0->vehicleData;
+                        D_803676FC = cb;
+                        uvChanTerra((u8)p, arg0->terraId);
+                        uvChanEnv((u8)p, arg0->envId);
+                        func_8034B5E0((u8)p, temp_s0->unk70);
+                        cannonLoadLevel(0, temp_s0->pilot, cb, temp_s0->unk70);
+                        cb->unkE = 0;
+                        cb->unkC = nextTgt;
+                        cannonLevelEnterLeave(cb);
+                        applySplitViewport(temp_s0->unk70, p);
+                        if (p == 1) {
+                            splitCannonPlaceP2(cb, temp_s0->unk70);
+                        }
+                        hudInit();
+                        hud_8031A2CC();
+                        camera_802D4DE8(cb->camera, 0);
+                        hudWarningText(EU_TEXT_CANON_1, 1.5f, 8.0f);
+                    }
+                    pw64_player_switch(0);
+                    func_80313E0C(0.0f);
+                    sndSetMusic(BGM_CANNONBALL);
+                    sndSetMusicState(MUS_STATE_PLAY_SEQ);
+                    func_8033FCD0(VEHICLE_CANNONBALL);
+                } else {
+                    // Same target, next shot (2 or 3)
+                    s16 shotText = (nextShot == 1) ? EU_TEXT_CANON_2 : EU_TEXT_CANON_3;
+
+                    for (p = 0; p < 2; p++) {
+                        CannonballData* cb;
+
+                        pw64_player_switch(p);
+                        temp_s0 = &arg0->unkC[0];
+                        cb = (CannonballData*)temp_s0->vehicleData;
+                        D_803676FC = cb;
+                        cb->unkE = nextShot;
+                        cannonLevelEnterLeave(cb);
+                        camera_802D4DE8(cb->camera, 0);
+                        hudText_8031D8E0(-1, 0.0f, 0.0f);
+                        hudWarningText(shotText, 1.5f, 8.0f);
+                    }
+                    pw64_player_switch(0);
+                    func_80313E0C(0.0f);
+                    sndSetMusic(BGM_CANNONBALL);
+                    sndSetMusicState(MUS_STATE_PLAY_SEQ);
+                    func_8033FCD0(VEHICLE_CANNONBALL);
+                }
+            }
+        }
+        return sp50;
+    }
+
+    // ---- Original single-player path ----
+    temp_s0 = &arg0->unkC[arg0->unk9C];
+    sp50 = 5;
+    uvEventPost(0xE, 0);
+    env_802E15F0();
+    proxAnimUpdate();
+    func_80313D74();
+    temp_s1 = (CannonballData*)temp_s0->vehicleData;
+    cannonMovementFrame(temp_s1, arg0->state);
+    if (temp_s1->unkD4 != 0) {
+        uvMat4Copy(&sp58, &temp_s1->unk14);
+        uvMat4RotateAxis(&sp58, 1.5707961f, 'x');
+    } else {
+        uvMat4Copy(&sp58, &temp_s1->unk58);
+        uvMat4RotateAxis(&sp58, temp_s1->zAxis, 'z');
+        uvMat4RotateAxis(&sp58, temp_s1->xAxis, 'x');
+    }
+    func_802EDAF0(temp_s0, &sp58, temp_s1->unk120, temp_s1->unk1D0, 0.0f, 1.0f, temp_s1->unk4, temp_s1->unk8, 0, temp_s1->unk11C, 1);
+    if (temp_s1->unkD4 == 2) {
+        sp50 = 6;
+    }
+    uvEventPost(0x16, 0);
+    taskFrameUpdate(&temp_s0->unk2C, temp_s0->unk20);
+    func_8033F6F8(&temp_s0->unk70->unk108, &temp_s0->unk2C);
+    uvGfxBegin();
+    func_8034B624(temp_s0->unk70);
+    uvGfxEnd();
+    if (demoButtonPress(arg0->unk9C, START_BUTTON) != 0) {
+        uvEventPost(0x12, 0);
+        sp54 = D_8034F850;
+        temp_v0 = func_8032CF28(arg0);
+        switch (temp_v0) {
+        case 0:
+            break;
+        case 1:
+            uvEventPost(0x17, 0);
+            func_8032CC44(arg0);
+            uvEventPost(0x18, 0);
+            break;
+        case 3:
+            D_8037DC84 = 1;
+            for (i = 0; i < 4; i++) {
+                temp_s0->unk74->unk40[temp_s0->cls].unk0[i][temp_s0->veh].unk2C = D_80359A98[i];
+                temp_s0->unk74->unk40[temp_s0->cls].unk0[i][temp_s0->veh].unk4 = 0;
+            }
+            temp_s0->test = 0;
+            func_802ECE94(arg0);
+            sp50 = 2;
+            break;
+        }
+        D_8034F850 = sp54;
+        uvEventPost(0x13, 0);
+    }
+    return sp50;
+}
+
+// ---------------------------------------------------------------------------
+//  11. Phase 3b: Per-half HUD banners (Start/Shot/Points/Miss) & Cannonball HUD
+// ---------------------------------------------------------------------------
+RECOMP_PATCH void hudDrawLowFuel(HUDState* hud) {
+    s32 y = 125;
+
+    if ((hud->unkB40[0] != -1) && !(sHudState.unk14 < hud->unkBC8)) {
+        if (hud->unkBB8 < (sHudState.unk14 - hud->unkBBC)) {
+            hud->unkBCE = -1;
+            hud->unkB40[0] = -1;
+            return;
+        }
+        if (gSplitRenderPlayer >= 0) {
+            y = ((gSplitRenderPlayer == 0) ? SPLIT_P1_Y0 : SPLIT_P2_Y0) + 52;
+        }
+        splitSetHudScissor(gSplitRenderPlayer);
+        uvFontSet(6);
+        uvFontScale(1.0, 1.0);
+        if (hud->unkBCC != 0) {
+            uvFontColor(0xFF, 0xFF, 0xFF, 0xFF);
+        } else {
+            uvFontColor(0xFF, 0x00, 0x00, 0xFF);
+        }
+        uvFontPrintStr16((SCREEN_WIDTH / 2) - ((uvFontStr16Width(&hud->unkB40[0]) - 16) / 2), y, &hud->unkB40[0], 0x28, 0xFFE);
+    }
+}
+
+RECOMP_PATCH void hudDrawStartText(HUDState* hud) {
+    s32 y = 140;
+
+    if ((hud->unkBD0[0] != -1) && !(sHudState.unk14 < hud->unkC58)) {
+        if (hud->unkC48 < (sHudState.unk14 - hud->unkC4C)) {
+            hud->unkC5E = -1;
+            hud->unkBD0[0] = -1;
+            return;
+        }
+        if (gSplitRenderPlayer >= 0) {
+            y = ((gSplitRenderPlayer == 0) ? SPLIT_P1_Y0 : SPLIT_P2_Y0) + 70;
+        }
+        splitSetHudScissor(gSplitRenderPlayer);
+        uvFontSet(6);
+        uvFontScale(1.0, 1.0);
+        if (hud->unkC5C != 0) {
+            uvFontColor(0xFF, 0xFF, 0xFF, 0xFF);
+        } else {
+            uvFontColor(0x00, 0x28, 0xFF, 0xFF);
+        }
+        uvFontPrintStr16((SCREEN_WIDTH / 2) - ((uvFontStr16Width(&hud->unkBD0[0]) - 16) / 2), y, &hud->unkBD0[0], 0x28, 0xFFE);
+    }
+}
+
+typedef struct {
+    s32 unk0;
+    s32 unk4;
+    s32 unk8;
+    s32 unkC;
+    s32 unk10;
+} SplitCbCompassSpan;
+
+static const s32 sCbCompassTex[4] = { 0x132, 0x131, 0x133, 0x134 };
+static const s32 sCbCompassAng[4] = { -45, 45, 135, -135 };
+
+RECOMP_PATCH void hudDrawCannonball(HUDState* arg0) {
+    s32 temp_s1_2;
+    s32 spF8;
+    s32 i;
+    s32 var_v0;
+    s32 spEC;
+    s32 spE8;
+    f32 var_ft5;
+    f32 var_fv0;
+    s32 spC4 = 0;
+    f32 var_fv1;
+    f32 temp;
+    s32 temp_ft3;
+    s32 temp_v1;
+    s32 temp_s1;
+    s32 temp_s1_5;
+    s32 var_a2;
+    u32 var_a3;
+    s32 spA0;
+    s32 var_s0_3;
+    SplitCbCompassSpan sp60[3];
+    s32 split = (gSplitRenderPlayer >= 0);
+    s32 yBase = split ? ((gSplitRenderPlayer == 0) ? SPLIT_P1_Y0 : SPLIT_P2_Y0) : 0;
+    s32 compDy = split ? (yBase - 19) : 0;
+    s32 elevDy = split ? (yBase - 24) : 0;
+
+    splitSetHudScissor(gSplitRenderPlayer);
+
+    if (arg0->speed == 0.0f) {
+        // Power label & gauge
+        if (split) {
+            uvGfxStatePush();
+            uvGfxSetFlags(GFX_STATE_XLU);
+            uvGfxClearFlags(GFX_STATE_AA | GFX_STATE_ZBUFFER);
+            uvGfxBindTexture(0x12D);
+            uvVtxBeginPoly();
+            uvVtx(27, yBase + 26, 0, 0, 0, 255, 255, 255, 255);
+            uvVtx(48, yBase + 26, 0, 0x2A0, 0, 255, 255, 255, 255);
+            uvVtx(48, yBase + 35, 0, 0x2A0, 0x120, 255, 255, 255, 255);
+            uvVtx(27, yBase + 35, 0, 0, 0x120, 255, 255, 255, 255);
+            uvVtxEndPoly();
+            uvGfxStatePop();
+
+            uvGfxStatePush();
+            uvGfxSetFlags(GFX_STATE_XLU);
+            uvGfxClearFlags(GFX_STATE_AA | GFX_STATE_ZBUFFER);
+            uvGfxBindTexture(0x12B);
+            uvVtxBeginPoly();
+            uvVtx(29, yBase + 37, 0, 0, 0, 255, 255, 255, 255);
+            uvVtx(43, yBase + 37, 0, 0x1C0, 0, 255, 255, 255, 255);
+            uvVtx(43, yBase + 73, 0, 0x1C0, 0x7E0, 255, 255, 255, 255);
+            uvVtx(29, yBase + 73, 0, 0, 0x7E0, 255, 255, 255, 255);
+            uvVtxEndPoly();
+            uvGfxStatePop();
+
+            uvGfxStatePush();
+            uvGfxSetFlags(GFX_STATE_XLU);
+            uvGfxClearFlags(GFX_STATE_AA | GFX_STATE_ZBUFFER);
+            uvGfxBindTexture(0x12A);
+            uvVtxBeginPoly();
+            uvVtx(29, yBase + 73, 0, 0, 0, 255, 255, 255, 255);
+            uvVtx(43, yBase + 73, 0, 0x1C0, 0, 255, 255, 255, 255);
+            uvVtx(43, yBase + 109, 0, 0x1C0, 0x800, 255, 255, 255, 255);
+            uvVtx(29, yBase + 109, 0, 0, 0x800, 255, 255, 255, 255);
+            uvVtxEndPoly();
+            uvGfxStatePop();
+
+            temp_s1 = (s32)(arg0->power * 68.0f) + yBase + 39;
+            uvGfxStatePush();
+            uvGfxSetFlags(GFX_STATE_XLU);
+            uvGfxClearFlags(GFX_STATE_AA | GFX_STATE_ZBUFFER);
+            uvVtxBeginPoly();
+            uvVtx(33, temp_s1, 0, 0, 0, 0, 0, 0, 255);
+            uvVtx(40, temp_s1, 0, 0, 0, 0, 0, 0, 255);
+            uvVtx(40, yBase + 107, 0, 0, 0, 0, 0, 0, 255);
+            uvVtx(33, yBase + 107, 0, 0, 0, 0, 0, 0, 255);
+            uvVtxEndPoly();
+            uvGfxStatePop();
+
+            for (i = 0; i < arg0->unk8; i++) {
+                temp_s1_2 = i * 16;
+                uvGfxStatePush();
+                uvGfxSetFlags(GFX_STATE_XLU);
+                uvGfxClearFlags(GFX_STATE_AA | GFX_STATE_ZBUFFER);
+                uvGfxBindTexture(0x12C);
+                uvVtxBeginPoly();
+                uvVtx(temp_s1_2 + 50, yBase + 95, 0, 0, 0, 255, 255, 255, 255);
+                uvVtx(temp_s1_2 + 65, yBase + 95, 0, 0x1C0, 0, 255, 255, 255, 255);
+                uvVtx(temp_s1_2 + 65, yBase + 109, 0, 0x1C0, 0x1C0, 255, 255, 255, 255);
+                uvVtx(temp_s1_2 + 50, yBase + 109, 0, 0, 0x1C0, 255, 255, 255, 255);
+                uvVtxEndPoly();
+                uvGfxStatePop();
+            }
+        } else {
+            uvGfxStatePush();
+            uvGfxSetFlags(GFX_STATE_XLU);
+            uvGfxClearFlags(GFX_STATE_AA | GFX_STATE_ZBUFFER);
+            uvGfxBindTexture(0x12D);
+            uvVtxBeginPoly();
+            uvVtx(27, 44, 0, 0, 0, 255, 255, 255, 255);
+            uvVtx(48, 44, 0, 0x2A0, 0, 255, 255, 255, 255);
+            uvVtx(48, 53, 0, 0x2A0, 0x120, 255, 255, 255, 255);
+            uvVtx(27, 53, 0, 0, 0x120, 255, 255, 255, 255);
+            uvVtxEndPoly();
+            uvGfxStatePop();
+
+            uvGfxStatePush();
+            uvGfxSetFlags(GFX_STATE_XLU);
+            uvGfxClearFlags(GFX_STATE_AA | GFX_STATE_ZBUFFER);
+            uvGfxBindTexture(0x12B);
+            uvVtxBeginPoly();
+            uvVtx(29, 55, 0, 0, 0, 255, 255, 255, 255);
+            uvVtx(43, 55, 0, 0x1C0, 0, 255, 255, 255, 255);
+            uvVtx(43, 119, 0, 0x1C0, 0x7E0, 255, 255, 255, 255);
+            uvVtx(29, 119, 0, 0, 0x7E0, 255, 255, 255, 255);
+            uvVtxEndPoly();
+            uvGfxStatePop();
+
+            uvGfxStatePush();
+            uvGfxSetFlags(GFX_STATE_XLU);
+            uvGfxClearFlags(GFX_STATE_AA | GFX_STATE_ZBUFFER);
+            uvGfxBindTexture(0x12A);
+            uvVtxBeginPoly();
+            uvVtx(29, 119, 0, 0, 0, 255, 255, 255, 255);
+            uvVtx(43, 119, 0, 0x1C0, 0, 255, 255, 255, 255);
+            uvVtx(43, 183, 0, 0x1C0, 0x800, 255, 255, 255, 255);
+            uvVtx(29, 183, 0, 0, 0x800, 255, 255, 255, 255);
+            uvVtxEndPoly();
+            uvGfxStatePop();
+
+            temp_s1 = (s32)(arg0->power * 123.0f) + 59;
+            uvGfxStatePush();
+            uvGfxSetFlags(GFX_STATE_XLU);
+            uvGfxClearFlags(GFX_STATE_AA | GFX_STATE_ZBUFFER);
+            uvVtxBeginPoly();
+            uvVtx(33, temp_s1, 0, 0, 0, 0, 0, 0, 255);
+            uvVtx(40, temp_s1, 0, 0, 0, 0, 0, 0, 255);
+            uvVtx(40, 181, 0, 0, 0, 0, 0, 0, 255);
+            uvVtx(33, 181, 0, 0, 0, 0, 0, 0, 255);
+            uvVtxEndPoly();
+            uvGfxStatePop();
+
+            for (i = 0; i < arg0->unk8; i++) {
+                temp_s1_2 = i * 16;
+                uvGfxStatePush();
+                uvGfxSetFlags(GFX_STATE_XLU);
+                uvGfxClearFlags(GFX_STATE_AA | GFX_STATE_ZBUFFER);
+                uvGfxBindTexture(0x12C);
+                uvVtxBeginPoly();
+                uvVtx(temp_s1_2 + 28, 206, 0, 0, 0, 255, 255, 255, 255);
+                uvVtx(temp_s1_2 + 43, 206, 0, 0x1C0, 0, 255, 255, 255, 255);
+                uvVtx(temp_s1_2 + 43, 220, 0, 0x1C0, 0x1C0, 255, 255, 255, 255);
+                uvVtx(temp_s1_2 + 28, 220, 0, 0, 0x1C0, 255, 255, 255, 255);
+                uvVtxEndPoly();
+                uvGfxStatePop();
+            }
+        }
+
+        // Compass bar
+        uvGfxStatePush();
+        uvGfxSetFlags(GFX_STATE_XLU);
+        uvGfxClearFlags(GFX_STATE_AA | GFX_STATE_ZBUFFER);
+        uvVtxBeginPoly();
+        uvVtx(29, 25 + compDy, 0, 0, 0, 0, 0, 0, 100);
+        uvVtx(284, 25 + compDy, 0, 0, 0, 0, 0, 0, 100);
+        uvVtx(284, 41 + compDy, 0, 0, 0, 0, 0, 0, 100);
+        uvVtx(29, 41 + compDy, 0, 0, 0, 0, 0, 0, 100);
+        uvVtxEndPoly();
+        uvGfxStatePop();
+
+        var_fv0 = -arg0->unk20 * 57.29f;
+        while (var_fv0 > 180.0f) {
+            var_fv0 -= 360.0f;
+        }
+        while (var_fv0 <= -180.0f) {
+            var_fv0 += 360.0f;
+        }
+        var_ft5 = var_fv0 - 79.375f;
+        if (var_ft5 <= -180.0f) {
+            var_ft5 += 360.0f;
+        }
+        var_fv1 = var_ft5;
+
+        var_a2 = 0;
+        spA0 = 0;
+        var_a3 = 0;
+        while (var_a2 < 0xFE && spA0 < 3) {
+            sp60[spA0].unkC = var_a2;
+            if (!var_a3) {
+                temp_ft3 = (s32)(var_fv1 / 45.0f);
+                if (temp_ft3 == 0) {
+                    spC4 = 0;
+                } else if ((temp_ft3 == 1) || (temp_ft3 == 2)) {
+                    spC4 = 1;
+                } else if ((temp_ft3 == -1) || (temp_ft3 == -2)) {
+                    spC4 = 3;
+                } else {
+                    spC4 = 2;
+                }
+                temp_v1 = sCbCompassAng[spC4];
+                if ((spC4 == 2) && (var_fv1 < 0.0f)) {
+                    var_v0 = (s32)(((var_fv1 + 360.0f) - temp_v1) * 1.6f);
+                } else {
+                    var_v0 = (s32)((var_fv1 - temp_v1) * 1.6f);
+                }
+            } else {
+                var_v0 = 0;
+                spC4++;
+                if (spC4 >= 4) {
+                    spC4 = 0;
+                }
+            }
+            var_a3 = 1;
+            var_a2 -= var_v0;
+            var_a2 += 0x90;
+            sp60[spA0].unk4 = var_v0;
+            if (var_a2 >= 0xFF) {
+                sp60[spA0].unk0 = 0xFE - sp60[spA0].unkC;
+                sp60[spA0].unk8 = 0xFE;
+            } else {
+                sp60[spA0].unk0 = 0x90;
+                sp60[spA0].unk8 = var_a2;
+            }
+            sp60[spA0].unk10 = spC4;
+            var_fv1 += (f32)var_a2 / 1.6f;
+            spA0++;
+        }
+
+        for (i = 0; i < spA0; i++) {
+            if ((sp60[i].unk4 < 72) && (sp60[i].unk0 > 72)) {
+                temp_s1_2 = (sp60[i].unkC - sp60[i].unk4) + 100;
+                spF8 = temp_s1_2 + 4;
+                uvGfxStatePush();
+                uvGfxSetFlags(GFX_STATE_XLU);
+                uvGfxClearFlags(GFX_STATE_AA | GFX_STATE_ZBUFFER);
+                uvVtxBeginPoly();
+                uvVtx(temp_s1_2, 27 + compDy, 0, 0, 0, 0, 0, 255, 255);
+                uvVtx(spF8, 27 + compDy, 0, 0, 0, 0, 0, 255, 255);
+                uvVtx(spF8, 29 + compDy, 0, 0, 0, 0, 0, 255, 255);
+                uvVtx(temp_s1_2, 29 + compDy, 0, 0, 0, 0, 0, 255, 255);
+                uvVtxEndPoly();
+                uvGfxStatePop();
+            }
+            temp_s1_2 = sp60[i].unkC + 30;
+            spF8 = sp60[i].unk8 + 30;
+            spEC = sp60[i].unk4 << 5;
+            spE8 = sp60[i].unk0 << 5;
+            uvGfxStatePush();
+            uvGfxSetFlags(GFX_STATE_XLU);
+            uvGfxClearFlags(GFX_STATE_AA | GFX_STATE_ZBUFFER);
+            uvGfxBindTexture(0x130);
+            uvVtxBeginPoly();
+            uvVtx(temp_s1_2, 26 + compDy, 0, spEC, 0, 255, 255, 255, 255);
+            uvVtx(spF8, 26 + compDy, 0, spE8, 0, 255, 255, 255, 255);
+            uvVtx(spF8, 33 + compDy, 0, spE8, 0xE0, 255, 255, 255, 255);
+            uvVtx(temp_s1_2, 33 + compDy, 0, spEC, 0xE0, 255, 255, 255, 255);
+            uvVtxEndPoly();
+            uvGfxStatePop();
+
+            uvGfxStatePush();
+            uvGfxSetFlags(GFX_STATE_XLU);
+            uvGfxClearFlags(GFX_STATE_AA | GFX_STATE_ZBUFFER);
+            uvGfxBindTexture(sCbCompassTex[sp60[i].unk10]);
+            uvVtxBeginPoly();
+            uvVtx(temp_s1_2, 31 + compDy, 0, spEC, 0, 255, 215, 0, 255);
+            uvVtx(spF8, 31 + compDy, 0, spE8, 0, 255, 215, 0, 255);
+            uvVtx(spF8, 38 + compDy, 0, spE8, 0xE0, 255, 215, 0, 255);
+            uvVtx(temp_s1_2, 38 + compDy, 0, spEC, 0xE0, 255, 215, 0, 255);
+            uvVtxEndPoly();
+            uvGfxStatePop();
+        }
+
+        uvGfxStatePush();
+        uvGfxClearFlags(GFX_STATE_XLU | GFX_STATE_AA | GFX_STATE_ZBUFFER);
+        hudDrawRect(27, 23 + compDy, 258, 19, 3, 0, 0, 0, 255);
+        hudDrawRect(28, 24 + compDy, 256, 17, 1, 0, 134, 73, 255);
+        uvVtxBeginPoly();
+        uvVtx(153, 26 + compDy, 0, 0, 0, 255, 0, 0, 255);
+        uvVtx(158, 26 + compDy, 0, 0, 0, 255, 0, 0, 255);
+        uvVtx(156, 29 + compDy, 0, 0, 0, 255, 0, 0, 255);
+        uvVtxEndPoly();
+        uvGfxStatePop();
+
+        // Elevation gauge
+        uvGfxStatePush();
+        uvGfxSetFlags(GFX_STATE_XLU);
+        uvGfxClearFlags(GFX_STATE_AA | GFX_STATE_ZBUFFER);
+        uvVtxBeginPoly();
+        uvVtx(265, 51 + elevDy, 0, 0, 0, 0, 0, 0, 100);
+        uvVtx(285, 51 + elevDy, 0, 0, 0, 0, 0, 0, 100);
+        uvVtx(285, 138 + elevDy, 0, 0, 0, 0, 0, 0, 100);
+        uvVtx(265, 138 + elevDy, 0, 0, 0, 0, 0, 0, 100);
+        uvVtxEndPoly();
+        uvGfxStatePop();
+
+        var_fv0 = arg0->unk24 * 57.29578f;
+        if (var_fv0 < -30.0f) {
+            var_fv0 = -30.0f;
+        }
+        if (var_fv0 > 60.0f) {
+            var_fv0 = 60.0f;
+        }
+        temp = var_fv0 - 30.0f;
+        var_s0_3 = (s32)((temp - -60.0f) * 1.6f) + 7;
+        if (var_s0_3 < 0) {
+            var_s0_3 = 0;
+        }
+        temp_s1_5 = var_s0_3 + 0x56;
+        if (temp_s1_5 >= 0xF5) {
+            var_s0_3 = 0xB5;
+        }
+        var_s0_3 = var_s0_3 << 5;
+        temp_s1_5 = temp_s1_5 << 5;
+
+        uvGfxStatePush();
+        uvGfxSetFlags(GFX_STATE_XLU);
+        uvGfxClearFlags(GFX_STATE_AA | GFX_STATE_ZBUFFER);
+        uvGfxBindTexture(0x12E);
+        uvVtxBeginPoly();
+        uvVtx(266, 51 + elevDy, 0, 0, var_s0_3, 255, 215, 0, 255);
+        uvVtx(276, 51 + elevDy, 0, 0x140, var_s0_3, 255, 215, 0, 255);
+        uvVtx(276, 138 + elevDy, 0, 0x140, temp_s1_5, 255, 215, 0, 255);
+        uvVtx(266, 138 + elevDy, 0, 0, temp_s1_5, 255, 215, 0, 255);
+        uvVtxEndPoly();
+        uvGfxStatePop();
+
+        uvGfxStatePush();
+        uvGfxSetFlags(GFX_STATE_XLU);
+        uvGfxClearFlags(GFX_STATE_AA | GFX_STATE_ZBUFFER);
+        uvGfxBindTexture(0x12F);
+        uvVtxBeginPoly();
+        uvVtx(275, 51 + elevDy, 0, 0, var_s0_3, 255, 255, 255, 255);
+        uvVtx(282, 51 + elevDy, 0, 0xE0, var_s0_3, 255, 255, 255, 255);
+        uvVtx(282, 138 + elevDy, 0, 0xE0, temp_s1_5, 255, 255, 255, 255);
+        uvVtx(275, 138 + elevDy, 0, 0, temp_s1_5, 255, 255, 255, 255);
+        uvVtxEndPoly();
+        uvGfxStatePop();
+
+        uvGfxStatePush();
+        uvGfxClearFlags(GFX_STATE_XLU | GFX_STATE_AA | GFX_STATE_ZBUFFER);
+        hudDrawRect(262, 48 + elevDy, 26, 93, 3, 0, 0, 0, 255);
+        hudDrawRect(263, 49 + elevDy, 24, 91, 1, 0, 169, 218, 255);
+        uvVtxBeginPoly();
+        uvVtx(285, 93 + elevDy, 0, 0, 0, 255, 0, 0, 255);
+        uvVtx(285, 98 + elevDy, 0, 0, 0, 255, 0, 0, 255);
+        uvVtx(282, 96 + elevDy, 0, 0, 0, 255, 0, 0, 255);
+        uvVtxEndPoly();
+        uvGfxStatePop();
+
+        if (split) {
+            hudDrawRadar(186, yBase + 102, arg0->att.x, arg0->att.y, arg0->att.heading, arg0->unk20, &arg0->radar);
+            if (arg0->renderFlags & HUD_RENDER_RETICLE) {
+                hudDrawAimReticle((s32)arg0->reticleX, yBase + (SPLIT_HALF_H / 2) - 125, arg0->unkC74);
+            }
+        } else {
+            hudDrawRadar(215, 222, arg0->att.x, arg0->att.y, arg0->att.heading, arg0->unk20, &arg0->radar);
+            if (arg0->renderFlags & HUD_RENDER_RETICLE) {
+                hudDrawAimReticle((s32)arg0->reticleX, (s32)arg0->reticleY, arg0->unkC74);
+            }
+        }
+    } else {
+        if (split) {
+            hudDrawSpeed(27, yBase + 22, (s32)arg0->speed, 0);
+            hudSeaLevel(235, yBase + 22, (s32)arg0->altSeaLevel);
+        } else {
+            hudSeaLevel(235, 37, (s32)arg0->altSeaLevel);
+            hudDrawAltimeter(250, 129, (s32)arg0->altitude);
+            hudDrawSpeed(27, 37, (s32)arg0->speed, 0);
+        }
+    }
 }

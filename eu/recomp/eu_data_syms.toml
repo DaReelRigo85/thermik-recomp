@@ -88,4 +88,12 @@ symbols = [
     { name = "D_80350694", vram = 0x80354794 },
     { name = "D_80378CE0", vram = 0x8037CE90 },
     { name = "D_80378CE4", vram = 0x8037CE94 },
+    # Phase 3b EU Cannonball & Skydiving globals (verified from eu/pilotwings64.eu.elf)
+    { name = "D_80359A84", vram = 0x8035DBE4 },
+    { name = "D_80359A88", vram = 0x8035DBE8 },
+    { name = "D_80359A98", vram = 0x8035DBF8 },
+    { name = "D_80359AA8", vram = 0x8035DC08 },
+    { name = "D_80359AAC", vram = 0x8035DC0C },
+    { name = "D_80371960", vram = 0x80375AD0 },
+    { name = "D_80371970", vram = 0x80375AE0 },
 ]

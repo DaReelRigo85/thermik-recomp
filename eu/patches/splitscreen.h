@@ -23,7 +23,7 @@ extern s32 gSplitActive;
 /* 0 while rendering P1 (top), 1 while rendering P2 (bottom), -1 outside split draw. */
 extern s32 gSplitRenderPlayer;
 
-/* Restores a widescreen scissor restricted to the active split-screen half. */
+/* Restores a widescreen scissor restricted to the active split-screen half (3D channels). */
 static inline void splitSetBandScissor(s32 player) {
     if (player == 0) {
         /* Top half: N64 y=121..240 -> screen y-down 0..119 */
@@ -33,6 +33,27 @@ static inline void splitSetBandScissor(s32 player) {
         /* Bottom half: N64 y=0..119 -> screen y-down 121..240 */
         gEXSetScissor(gGfxDisplayListHead++, G_SC_NON_INTERLACE, G_EX_ORIGIN_LEFT, G_EX_ORIGIN_RIGHT,
                       0, SCREEN_HEIGHT - SPLIT_P2_Y1, 0, SCREEN_HEIGHT);
+    }
+}
+
+/*
+ * Widescreen HUD scissor safe for gSPTextureRectangle (uvSprtDraw / uvFontGenDlist).
+ * RT64's convertFixedRect subtracts horizontalMisalignment (< resScale.y) from a
+ * G_EX_ORIGIN_LEFT scissor without clamping to 0 for Rectangle projections, yielding a
+ * negative VkRect2D.offset.x on Vulkan (e.g. 1280x720 Expand + Clamp16x9) that drops all
+ * HUD sprites and digits. Starting 1 N64 px from the left edge guarantees left >= 1 at
+ * every resolution and aspect ratio while keeping all HUD elements unclipped.
+ */
+static inline void splitSetHudScissor(s32 player) {
+    if (player == 0) {
+        gEXSetScissor(gGfxDisplayListHead++, G_SC_NON_INTERLACE, G_EX_ORIGIN_LEFT, G_EX_ORIGIN_RIGHT,
+                      1, 0, 0, SCREEN_HEIGHT - SPLIT_P1_Y0);
+    } else if (player == 1) {
+        gEXSetScissor(gGfxDisplayListHead++, G_SC_NON_INTERLACE, G_EX_ORIGIN_LEFT, G_EX_ORIGIN_RIGHT,
+                      1, SCREEN_HEIGHT - SPLIT_P2_Y1, 0, SCREEN_HEIGHT);
+    } else {
+        gEXSetScissor(gGfxDisplayListHead++, G_SC_NON_INTERLACE, G_EX_ORIGIN_LEFT, G_EX_ORIGIN_RIGHT,
+                      1, 0, 0, SCREEN_HEIGHT);
     }
 }
 

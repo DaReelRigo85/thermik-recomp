@@ -146,11 +146,13 @@ def adapt_source(src: Path) -> Path:
         assert old_stride in text, "EU adapter: expected 7944 stride in patches/hud.c"
         text = text.replace(old_stride, new_stride, 1)
 
-        # 3. Split-screen: clip alignBegin & fullFrameQuad to active half
+        # 3. Widescreen HUD scissor (safe for Vulkan/RT64 horizontalMisalignment) & split-screen clipping
         old_sc = "    gEXSetScissorWideFrame(gGfxDisplayListHead++);"
-        new_sc = "    if (gSplitRenderPlayer >= 0) { splitSetBandScissor(gSplitRenderPlayer); } else { gEXSetScissorWideFrame(gGfxDisplayListHead++); }"
         assert text.count(old_sc) == 2, "EU adapter: expected 2 gEXSetScissorWideFrame calls in patches/hud.c"
-        text = text.replace(old_sc, new_sc)
+        # First occurrence: alignBegin (HUD sprites & digits) -> ulx=1 avoids negative Vulkan scissor.x
+        text = text.replace(old_sc, "    splitSetHudScissor(gSplitRenderPlayer);", 1)
+        # Second occurrence: fullFrameQuad (3D/ortho fade quad) -> full width per active band
+        text = text.replace(old_sc, "    if (gSplitRenderPlayer >= 0) { splitSetBandScissor(gSplitRenderPlayer); } else { gEXSetScissorWideFrame(gGfxDisplayListHead++); }", 1)
 
         # 4. Split-screen: compact half-height HUDs for all supported 2P vehicles
         old_hg = "RECOMP_PATCH void hudDrawHangGlider(HUDState* hud) {\n"
@@ -208,7 +210,7 @@ def adapt_source(src: Path) -> Path:
             "        hudDrawRadar(215, yBase + 105, hud->att.x, hud->att.y, hud->att.heading, hud->att.pitch, &hud->radar);\n"
             "        alignEnd();\n"
             "        if (hud->renderFlags & HUD_RENDER_RETICLE) {\n"
-            "            s32 ry = yBase + (s32)((hud->reticleY * (f32)SPLIT_HALF_H) / (f32)SCREEN_HEIGHT);\n"
+            "            s32 ry = yBase + (SPLIT_HALF_H / 2) - 125 + (s32)((hud->reticleY * (f32)SPLIT_HALF_H) / (f32)SCREEN_HEIGHT);\n"
             "            hudDrawAimReticle((s32)hud->reticleX, ry, 0);\n"
             "        }\n"
             "        return;\n"
@@ -216,6 +218,31 @@ def adapt_source(src: Path) -> Path:
         )
         assert old_gc in text, "EU adapter: expected hudDrawGyrocopter in patches/hud.c"
         text = text.replace(old_gc, new_gc, 1)
+
+        old_sd = "RECOMP_PATCH void hudDrawSkyDiving(HUDState* hud) {\n"
+        new_sd = (
+            "RECOMP_PATCH void hudDrawSkyDiving(HUDState* hud) {\n"
+            "    if (gSplitRenderPlayer >= 0) {\n"
+            "        if (hud->cloudFade != 0) {\n"
+            "            uvGfxStatePush();\n"
+            "            uvGfxSetFlags(GFX_STATE_XLU | GFX_STATE_TEXTURE_NONE);\n"
+            "            fullFrameQuad(0xFF, 0xFF, 0xFF, hud->cloudFade);\n"
+            "            uvGfxStatePop();\n"
+            "        } else {\n"
+            "            s32 yBase = (gSplitRenderPlayer == 0) ? SPLIT_P1_Y0 : SPLIT_P2_Y0;\n"
+            "            alignBegin(ALIGN_LEFT);\n"
+            "            hudDrawTimer(27, yBase + 105, hud->elapsedTime);\n"
+            "            alignEnd();\n"
+            "            alignBegin(ALIGN_RIGHT);\n"
+            "            hudSeaLevel(235, yBase + 22, (s32)hud->altSeaLevel);\n"
+            "            hudDrawRadar(215, yBase + 105, hud->att.x, hud->att.y, hud->att.heading, hud->att.pitch, &hud->radar);\n"
+            "            alignEnd();\n"
+            "        }\n"
+            "        return;\n"
+            "    }\n"
+        )
+        assert old_sd in text, "EU adapter: expected hudDrawSkyDiving in patches/hud.c"
+        text = text.replace(old_sd, new_sd, 1)
 
         old_jh = "RECOMP_PATCH void hudDrawJumbleHopper(HUDState* hud) {\n"
         new_jh = (

@@ -72,6 +72,15 @@ constexpr SwapRegion kEuSwapRegions[] = {
     { 0x8035D544u, 0x0004u },  // birdman0.c: D_803593E4 (camera look flag)
     { 0x80352684u, 0x000Cu },  // birdman2.c: D_8034E9D4 (Vec3F)
     { 0x8035D550u, 0x0250u },  // birdman2.c: D_803593F0, D_803594F8, D_8035963C
+    // Cannonball
+    { 0x803526A0u, 0x0014u },  // cannonball.c: D_8034E9F0..D_8034EA00
+    { 0x803526C0u, 0x0018u },  // code_60020.c: D_8034EA10..D_8034EA24
+    { 0x8035DBE4u, 0x0154u },  // cannonball.c + code_60020.c: D_80359A84..D_80359AD0(+0x108)
+    { 0x8035DD40u, 0x0008u },  // cbsound.c: D_80359BE0
+    // Sky Diving
+    { 0x80375AD0u, 0x01E4u },  // skydiving.c: D_80371960..D_8037196C, D_80371970[4], D_80371B40
+    { 0x80375CC0u, 0x0108u },  // code_BA190.c: D_80371B50
+    { 0x80375E20u, 0x0008u },  // sdsound.c: D_80371CB0
     // Shared per-player subsystems (Shadow, Camera, HUD)
     { 0x80354520u, 0x001Cu },  // shadow.c: D_80350460..D_80350478
     { 0x80352690u, 0x0008u },  // camera.c: D_8034E9E0, D_8034E9E4

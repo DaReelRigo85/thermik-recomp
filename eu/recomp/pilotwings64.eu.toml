@@ -61,6 +61,13 @@ ignored = [
     "func_803427FC",
     "func_80343550",
     "introSceneRunner",
+    # Phase 3b: EU 2-Player Cannonball & Skydiving (eu/patches/splitscreen.c)
+    "cannonLoad802D77D8",
+    "cannonFrame802D7B7C",
+    "skydivingBelow",
+    "hudDrawCannonball",
+    "hudDrawLowFuel",
+    "hudDrawStartText",
 ]
 
 # _uvScDlistRecover writes SP_STATUS_REG to halt/reset RSP.
