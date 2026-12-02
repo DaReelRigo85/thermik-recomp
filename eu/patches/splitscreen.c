@@ -14,11 +14,13 @@
 #include <uv_font.h>
 #include <uv_geometry.h>
 #include <uv_graphics.h>
+#include <uv_math.h>
 #include <uv_matrix.h>
 #include <uv_memory.h>
 #include <uv_model.h>
 #include <uv_sprite.h>
 #include <uv_texture.h>
+#include <uv_vector.h>
 
 #include "app/camera.h"
 #include "app/cannonball.h"
@@ -68,6 +70,9 @@ s32 gSplitRenderPlayer = -1;
 static u8 sPlayerDone[2];
 static s32 sSkyBelowLoaded = 0;
 static f32 sCannonLandTimer = 0.0f;
+static Vec3F sSplitPlayerPos[2];
+static s32 sSplitPlayerValid[2];
+static f32 sSplitCollCooldown = 0.0f;
 static u8 sP2VehicleData[0x740] __attribute__((aligned(16)));
 static Camera sP2Camera __attribute__((aligned(16)));
 static Unk80364210 sP2Results __attribute__((aligned(16)));
@@ -597,6 +602,9 @@ RECOMP_PATCH s32 gameUpdateStateTestSetup(Unk80362690* arg0) {
         sndSetMusic(bgmId);
         arg0->unkA1 = 0;
         func_80313E0C(0.0f);
+        sSplitPlayerValid[0] = 0;
+        sSplitPlayerValid[1] = 0;
+        sSplitCollCooldown = 0.0f;
         fdrSetBlen(sp28);
         fdr_802E68B0(1);
         sndSetMusicState(MUS_STATE_PLAY_SEQ);
@@ -696,6 +704,9 @@ RECOMP_PATCH void func_802ECE94(Unk80362690* arg0) {
     Unk80362690_Unk0* temp_s0;
 
     if (gSplitActive) {
+        sSplitPlayerValid[0] = 0;
+        sSplitPlayerValid[1] = 0;
+        sSplitCollCooldown = 0.0f;
         pw64_player_switch(1);
         temp_s0 = &arg0->unkC[0];
         if (temp_s0->vehicleData != NULL) {
@@ -792,6 +803,436 @@ RECOMP_PATCH void func_802ECE94(Unk80362690* arg0) {
         temp_s0->unk7C = 0;
         temp_s0->unk80 = 0.0f;
     }
+}
+
+// ---------------------------------------------------------------------------
+//  7b. 2P Player-to-Player Collision (Off / Bounce / Crash) & Radar Marker
+// ---------------------------------------------------------------------------
+static s32 splitReadPlayerPhys(Unk80362690_Unk0* slot, Vec3F* pos, Vec3F* vel, f32* radius, f32* minKick, s32* collidable, s32* realm) {
+    if (slot == NULL || slot->vehicleData == NULL) {
+        return 0;
+    }
+    *realm = 0;
+    *collidable = 0;
+    switch (slot->veh) {
+    case VEHICLE_HANG_GLIDER: {
+        HangGliderData* hg = (HangGliderData*)slot->vehicleData;
+        pos->x = hg->unk10.m[3][0];
+        pos->y = hg->unk10.m[3][1];
+        pos->z = hg->unk10.m[3][2];
+        *vel = hg->unk1A4;
+        *radius = 3.2f;
+        *minKick = 9.0f;
+        *collidable = (hg->unk8C == 0 || hg->unk8C == 1);
+        return 1;
+    }
+    case VEHICLE_ROCKET_BELT: {
+        RocketBeltData* rb = (RocketBeltData*)slot->vehicleData;
+        pos->x = rb->unk10.m[3][0];
+        pos->y = rb->unk10.m[3][1];
+        pos->z = rb->unk10.m[3][2];
+        *vel = rb->unk1E8;
+        *radius = 1.6f;
+        *minKick = 8.0f;
+        *collidable = (rb->unk90 == 0 || rb->unk90 == 1);
+        return 1;
+    }
+    case VEHICLE_GYROCOPTER: {
+        GyrocopterData* gc = (GyrocopterData*)slot->vehicleData;
+        pos->x = gc->unk10.m[3][0];
+        pos->y = gc->unk10.m[3][1];
+        pos->z = gc->unk10.m[3][2];
+        *vel = gc->unk19C;
+        *radius = 3.2f;
+        *minKick = 10.0f;
+        *collidable = (gc->unkC0 == 0 || gc->unkC0 == 1);
+        return 1;
+    }
+    case VEHICLE_CANNONBALL: {
+        CannonballData* cb = (CannonballData*)slot->vehicleData;
+        pos->x = cb->unk14.m[3][0];
+        pos->y = cb->unk14.m[3][1];
+        pos->z = cb->unk14.m[3][2];
+        *vel = cb->unk1C4;
+        *radius = 1.5f;
+        *minKick = 12.0f;
+        *collidable = (cb->unkD4 == 1) && ((D_8034F850 - cb->unkC8) >= 0.45f);
+        return 1;
+    }
+    case VEHICLE_SKY_DIVING: {
+        SkyDivingData* sd = (SkyDivingData*)slot->vehicleData;
+        pos->x = sd->unk10.m[3][0];
+        pos->y = sd->unk10.m[3][1];
+        pos->z = sd->unk10.m[3][2];
+        *vel = sd->unk160;
+        *radius = 1.6f;
+        *minKick = 5.0f;
+        *realm = (sd->unk264 == 1.0f) ? 1 : 0;
+        *collidable = (sd->unk70 == 0 || sd->unk70 == 1);
+        return 1;
+    }
+    case VEHICLE_JUMBLE_HOPPER: {
+        JumbleHopperData* jh = (JumbleHopperData*)slot->vehicleData;
+        pos->x = jh->unk74.m[3][0];
+        pos->y = jh->unk74.m[3][1];
+        pos->z = jh->unk74.m[3][2];
+        *vel = jh->unk15C;
+        *radius = 1.6f;
+        *minKick = 8.0f;
+        *collidable = (jh->unk4C <= 3);
+        return 1;
+    }
+    case VEHICLE_BIRDMAN: {
+        BirdmanData* bm = (BirdmanData*)slot->vehicleData;
+        pos->x = bm->unk10.m[3][0];
+        pos->y = bm->unk10.m[3][1];
+        pos->z = bm->unk10.m[3][2];
+        *vel = bm->unk218;
+        *radius = 2.0f;
+        *minKick = 8.0f;
+        *collidable = (bm->unk104 == 0 || bm->unk104 == 1);
+        return 1;
+    }
+    default:
+        return 0;
+    }
+}
+
+static void splitApplyPlayerCollision(Unk80362690_Unk0* slot, const Vec3F* newPos, const Vec3F* newVel, s32 triggerCrash, f32 spinSign) {
+    if (slot == NULL || slot->vehicleData == NULL) {
+        return;
+    }
+    switch (slot->veh) {
+    case VEHICLE_HANG_GLIDER: {
+        HangGliderData* hg = (HangGliderData*)slot->vehicleData;
+        hg->unk10.m[3][0] = newPos->x;
+        hg->unk10.m[3][1] = newPos->y;
+        hg->unk10.m[3][2] = newPos->z;
+        hg->unk308 = *newPos;
+        hg->unk1A4 = *newVel;
+        uvMat4LocalToWorld(&hg->unk10C, &hg->unk18C, &hg->unk1A4);
+        hg->unk1B0 = uvVec3Len(&hg->unk1A4);
+        if (triggerCrash) {
+            hg->unk8C = 2;
+            hg->unkEC = 0.0f;
+            hg->unk1D4 = spinSign * 4.5f;
+            hg->unk1D0 = 2.5f;
+        } else {
+            hg->unk1D4 += spinSign * 1.6f;
+        }
+        uvDobjPosm(hg->objId, 0, &hg->unk10);
+        break;
+    }
+    case VEHICLE_ROCKET_BELT: {
+        RocketBeltData* rb = (RocketBeltData*)slot->vehicleData;
+        rb->unk10.m[3][0] = newPos->x;
+        rb->unk10.m[3][1] = newPos->y;
+        rb->unk10.m[3][2] = newPos->z;
+        rb->unk374 = *newPos;
+        rb->unk1E8 = *newVel;
+        uvMat4LocalToWorld(&rb->unk11C, &rb->unk1DC, &rb->unk1E8);
+        rb->unk1F4 = uvVec3Len(&rb->unk1E8);
+        if (triggerCrash) {
+            rb->unk90 = 2;
+            rb->unkF4 = 0.0f;
+        } else {
+            rb->unk214.y += spinSign * 2.0f;
+        }
+        uvDobjPosm(rb->objId, 0, &rb->unk10);
+        break;
+    }
+    case VEHICLE_GYROCOPTER: {
+        GyrocopterData* gc = (GyrocopterData*)slot->vehicleData;
+        gc->unk10.m[3][0] = newPos->x;
+        gc->unk10.m[3][1] = newPos->y;
+        gc->unk10.m[3][2] = newPos->z;
+        gc->unk668 = *newPos;
+        gc->unk19C = *newVel;
+        uvMat4LocalToWorld(&gc->unk110, &gc->unk190, &gc->unk19C);
+        if (triggerCrash) {
+            gc->unkC0 = 2;
+            gc->unk1C8.x = 3.0f;
+            gc->unk1C8.y = spinSign * 4.5f;
+            gc->unk1C8.z = spinSign * 2.5f;
+        } else {
+            gc->unk1C8.y += spinSign * 1.4f;
+        }
+        uvDobjPosm(gc->objId, 0, &gc->unk10);
+        break;
+    }
+    case VEHICLE_CANNONBALL: {
+        CannonballData* cb = (CannonballData*)slot->vehicleData;
+        cb->unk14.m[3][0] = newPos->x;
+        cb->unk14.m[3][1] = newPos->y;
+        cb->unk14.m[3][2] = newPos->z;
+        cb->unk294 = *newPos;
+        cb->unk1C4 = *newVel;
+        if (triggerCrash) {
+            cb->unk1C4.z -= 16.0f;
+        }
+        uvMat4LocalToWorld(&cb->unk138, &cb->unk1B8, &cb->unk1C4);
+        cb->unk1D0 = uvVec3Len(&cb->unk1C4);
+        uvDobjPosm(cb->objId, 0, &cb->unk14);
+        break;
+    }
+    case VEHICLE_SKY_DIVING: {
+        SkyDivingData* sd = (SkyDivingData*)slot->vehicleData;
+        sd->unk10.m[3][0] = newPos->x;
+        sd->unk10.m[3][1] = newPos->y;
+        sd->unk10.m[3][2] = newPos->z;
+        sd->unk230 = *newPos;
+        sd->unk160 = *newVel;
+        if (triggerCrash) {
+            sd->unk70 = 3;
+        }
+        uvDobjPosm(sd->objId, 0, &sd->unk10);
+        break;
+    }
+    case VEHICLE_JUMBLE_HOPPER: {
+        JumbleHopperData* jh = (JumbleHopperData*)slot->vehicleData;
+        jh->unk74.m[3][0] = newPos->x;
+        jh->unk74.m[3][1] = newPos->y;
+        jh->unk74.m[3][2] = newPos->z;
+        jh->unkF4 = *newPos;
+        jh->unk670 = *newPos;
+        jh->unk15C = *newVel;
+        if (!triggerCrash && jh->unk15C.z < 4.0f) {
+            jh->unk15C.z += 4.5f;
+        }
+        jh->unk180 = uvVec3Len(&jh->unk15C);
+        if (triggerCrash) {
+            jh->unk4C = 5;
+        }
+        uvDobjPosm(jh->objId, 0, &jh->unk74);
+        break;
+    }
+    case VEHICLE_BIRDMAN: {
+        BirdmanData* bm = (BirdmanData*)slot->vehicleData;
+        bm->unk10.m[3][0] = newPos->x;
+        bm->unk10.m[3][1] = newPos->y;
+        bm->unk10.m[3][2] = newPos->z;
+        bm->unk400 = *newPos;
+        bm->unk218 = *newVel;
+        uvMat4LocalToWorld(&bm->unk180, &bm->unk200, &bm->unk218);
+        bm->unk224 = uvVec3Len(&bm->unk218);
+        if (triggerCrash) {
+            bm->unk104 = 2;
+        } else {
+            bm->unk248 += spinSign * 1.8f;
+        }
+        uvDobjPosm(bm->objId, 0, &bm->unk10);
+        break;
+    }
+    default:
+        break;
+    }
+}
+
+static void splitUpdatePlayersAndCollision(Unk80362690* arg0) {
+    Vec3F pos[2];
+    Vec3F vel[2];
+    f32 radius[2] = { 0.0f, 0.0f };
+    f32 minKick[2] = { 8.0f, 8.0f };
+    s32 coll[2] = { 0, 0 };
+    s32 realm[2] = { 0, 0 };
+    s32 p;
+    s32 mode;
+
+    for (p = 0; p < 2; p++) {
+        pw64_player_switch(p);
+        sSplitPlayerValid[p] = splitReadPlayerPhys(&arg0->unkC[0], &pos[p], &vel[p], &radius[p], &minKick[p], &coll[p], &realm[p]);
+        if (sSplitPlayerValid[p]) {
+            sSplitPlayerPos[p] = pos[p];
+        }
+    }
+
+    if (sSplitCollCooldown > 0.0f) {
+        sSplitCollCooldown -= D_8034F854;
+        if (sSplitCollCooldown < 0.0f) {
+            sSplitCollCooldown = 0.0f;
+        }
+    }
+
+    mode = pw64_split_collision_mode();
+    if (mode == SPLIT_COLLISION_OFF) {
+        pw64_player_switch(0);
+        return;
+    }
+
+    // 2.0s start grace period + both players active in same realm
+    if ((D_8034F850 < 2.0f) || (sSplitCollCooldown > 0.0f) ||
+        !sSplitPlayerValid[0] || !sSplitPlayerValid[1] ||
+        !coll[0] || !coll[1] || (realm[0] != realm[1])) {
+        pw64_player_switch(0);
+        return;
+    }
+
+    {
+        f32 dx = pos[1].x - pos[0].x;
+        f32 dy = pos[1].y - pos[0].y;
+        f32 dz = pos[1].z - pos[0].z;
+        f32 distSq = (dx * dx) + (dy * dy) + (dz * dz);
+        f32 minDist = radius[0] + radius[1];
+
+        if (distSq < (minDist * minDist)) {
+            f32 dist = uvSqrtF(distSq);
+            Vec3F n;
+            f32 overlap;
+            f32 vn;
+            f32 kick;
+            f32 restitution = (arg0->unkC[0].veh == VEHICLE_SKY_DIVING) ? 0.45f : 0.75f;
+            s32 triggerCrash = (mode == SPLIT_COLLISION_CRASH);
+
+            if (dist > 0.001f) {
+                n.x = dx / dist;
+                n.y = dy / dist;
+                n.z = dz / dist;
+            } else {
+                n.x = 1.0f;
+                n.y = 0.0f;
+                n.z = 0.0f;
+            }
+
+            overlap = (minDist - dist) * 0.52f;
+            pos[0].x -= n.x * overlap;
+            pos[0].y -= n.y * overlap;
+            pos[0].z -= n.z * overlap;
+            pos[1].x += n.x * overlap;
+            pos[1].y += n.y * overlap;
+            pos[1].z += n.z * overlap;
+
+            vn = ((vel[1].x - vel[0].x) * n.x) +
+                 ((vel[1].y - vel[0].y) * n.y) +
+                 ((vel[1].z - vel[0].z) * n.z);
+
+            kick = (vn < 0.0f) ? (-(1.0f + restitution) * vn * 0.5f) : 0.0f;
+            if (kick < minKick[0]) {
+                kick = minKick[0];
+            }
+            if (triggerCrash && kick < 14.0f) {
+                kick = 14.0f;
+            }
+            if (kick > 35.0f) {
+                kick = 35.0f;
+            }
+
+            vel[0].x -= n.x * kick;
+            vel[0].y -= n.y * kick;
+            vel[0].z -= n.z * kick;
+            vel[1].x += n.x * kick;
+            vel[1].y += n.y * kick;
+            vel[1].z += n.z * kick;
+
+            for (p = 0; p < 2; p++) {
+                pw64_player_switch(p);
+                splitApplyPlayerCollision(&arg0->unkC[0], &pos[p], &vel[p], triggerCrash, (p == 0) ? -1.0f : 1.0f);
+                sSplitPlayerPos[p] = pos[p];
+            }
+
+            sSplitCollCooldown = triggerCrash ? 1.0f : 0.35f;
+            sndPlaySfx(triggerCrash ? SFX_CRASH_LANDING_REVEAL : SFX_GYRO_MISSILE_HIT);
+            pw64_debug(0xC011, mode, (s32)(dist * 100.0f), (s32)kick);
+        }
+    }
+
+    pw64_player_switch(0);
+}
+
+void splitDrawRadarOtherPlayer(s32 x, s32 y, f32 xOff, f32 yOff, f32 pitch) {
+    Mtx4F centerMtx;
+    Mtx4F rotMtx;
+    f32 dx;
+    f32 dy;
+    f32 dist;
+    f32 bearing;
+    f32 zAng;
+    s32 other;
+    u8 r, g, b;
+
+    if (!gSplitActive || gSplitRenderPlayer < 0) {
+        return;
+    }
+    other = 1 - gSplitRenderPlayer;
+    if (!sSplitPlayerValid[other]) {
+        return;
+    }
+
+    // High-contrast distinct colors on the blue radar:
+    // P1 sees P2 as bright Cyan; P2 sees P1 as bright Magenta.
+    if (other == 1) {
+        r = 0x00; g = 0xFF; b = 0xFF;
+    } else {
+        r = 0xFF; g = 0x38; b = 0xFF;
+    }
+
+    dx = sSplitPlayerPos[other].x - xOff;
+    dy = sSplitPlayerPos[other].y - yOff;
+    if ((dx == 0.0f) && (dy == 0.0f)) {
+        dist = 0.001f;
+        bearing = 0.0f;
+    } else {
+        func_80313430(dx, dy, 0.0f, &dist, &bearing, &zAng);
+    }
+    bearing -= pitch;
+    bearing -= 1.5707963f;
+    if (bearing > 3.1415927f) {
+        bearing -= 6.2831855f;
+    }
+    if (bearing <= -3.1415927f) {
+        bearing += 6.2831855f;
+    }
+
+    uvMat4SetIdentity(&centerMtx);
+    uvMat4LocalTranslate(&centerMtx, (f32)(x + 35), (f32)(y - 35), 0.0f);
+    uvGfxMtxViewLoad(&centerMtx, 1);
+
+    uvGfxStatePush();
+    uvGfxClearFlags(GFX_STATE_XLU | GFX_STATE_AA | GFX_STATE_ZBUFFER);
+    uvGfxBindTexture(GFX_STATE_TEXTURE_NONE);
+
+    if (dist > 746.0f) {
+        // Out of radar range: directional arrow on the outer rim
+        uvMat4SetIdentity(&rotMtx);
+        uvMat4RotateAxis(&rotMtx, bearing, 'z');
+        uvMat4LocalTranslate(&rotMtx, 0.0f, 29.0f, 0.0f);
+        uvGfxMtxViewMul(&rotMtx, 1);
+
+        uvVtxBeginPoly();
+        uvVtx( 0,  3, 0, 0, 0, 0x00, 0x00, 0x00, 0xFF);
+        uvVtx(-5, -5, 0, 0, 0, 0x00, 0x00, 0x00, 0xFF);
+        uvVtx( 5, -5, 0, 0, 0, 0x00, 0x00, 0x00, 0xFF);
+        uvVtxEndPoly();
+
+        uvVtxBeginPoly();
+        uvVtx( 0,  2, 0, 0, 0, r, g, b, 0xFF);
+        uvVtx(-3, -4, 0, 0, 0, r, g, b, 0xFF);
+        uvVtx( 3, -4, 0, 0, 0, r, g, b, 0xFF);
+        uvVtxEndPoly();
+
+        uvGfxMtxViewPop();
+    } else {
+        f32 rDist = dist * 0.0375f;
+        s16 px = (s16)(s32)(uvSinF(bearing) * -rDist);
+        s16 py = (s16)(s32)(uvCosF(bearing) * rDist);
+
+        // Crisp diamond marker with black outline (CCW front-facing winding)
+        uvVtxBeginPoly();
+        uvVtx(px,     py - 4, 0, 0, 0, 0x00, 0x00, 0x00, 0xFF);
+        uvVtx(px + 4, py,     0, 0, 0, 0x00, 0x00, 0x00, 0xFF);
+        uvVtx(px,     py + 4, 0, 0, 0, 0x00, 0x00, 0x00, 0xFF);
+        uvVtx(px - 4, py,     0, 0, 0, 0x00, 0x00, 0x00, 0xFF);
+        uvVtxEndPoly();
+
+        uvVtxBeginPoly();
+        uvVtx(px,     py - 3, 0, 0, 0, r, g, b, 0xFF);
+        uvVtx(px + 3, py,     0, 0, 0, r, g, b, 0xFF);
+        uvVtx(px,     py + 3, 0, 0, 0, r, g, b, 0xFF);
+        uvVtx(px - 3, py,     0, 0, 0, r, g, b, 0xFF);
+        uvVtxEndPoly();
+    }
+
+    uvGfxStatePop();
+    uvGfxMtxViewPop();
 }
 
 // ---------------------------------------------------------------------------
@@ -948,7 +1389,7 @@ static s32 splitVehicleUpdate(Unk80362690* arg0) {
         func_8033F6F8(&sp6C->unk2C, &sp6C->unk2C);
     }
 
-    pw64_player_switch(0);
+    splitUpdatePlayersAndCollision(arg0);
     uvEventPost(0x16, 0);
     if (taskFrameUpdate(&arg0->unkC[0].unk2C, arg0->unkC[0].unk20) == 1) {
         sPlayerDone[0] = 1;
@@ -1872,6 +2313,9 @@ RECOMP_PATCH s32 cannonLoad802D77D8(Unk80362690* arg0, CannonballData* cbData) {
         }
 
         pw64_player_switch(0);
+        sSplitPlayerValid[0] = 0;
+        sSplitPlayerValid[1] = 0;
+        sSplitCollCooldown = 0.0f;
         gSplitActive = 1;
         func_80313E0C(0.0f);
         fdrSetBlen(1.0f);
@@ -1962,7 +2406,7 @@ RECOMP_PATCH s32 cannonFrame802D7B7C(Unk80362690* arg0) {
             func_8033F6F8(&temp_s0->unk70->unk108, &temp_s0->unk2C);
         }
 
-        pw64_player_switch(0);
+        splitUpdatePlayersAndCollision(arg0);
         uvEventPost(0x16, 0);
         taskFrameUpdate(&arg0->unkC[0].unk2C, arg0->unkC[0].unk20);
 
@@ -2614,6 +3058,7 @@ RECOMP_PATCH void hudDrawCannonball(HUDState* arg0) {
 
         if (split) {
             hudDrawRadar(186, yBase + 102, arg0->att.x, arg0->att.y, arg0->att.heading, arg0->unk20, &arg0->radar);
+            splitDrawRadarOtherPlayer(186, yBase + 102, arg0->att.x, arg0->att.y, arg0->unk20);
             if (arg0->renderFlags & HUD_RENDER_RETICLE) {
                 hudDrawAimReticle((s32)arg0->reticleX, yBase + (SPLIT_HALF_H / 2) - 125, arg0->unkC74);
             }

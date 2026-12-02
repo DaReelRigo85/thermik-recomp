@@ -9,6 +9,14 @@ void pw64_player_switch(s32 player_idx);
 void pw64_players_sync(void);
 s32 pw64_active_player(void);
 void pw64_set_split_enabled(s32 enabled);
+s32 pw64_split_collision_mode(void);
+
+#define SPLIT_COLLISION_OFF    0
+#define SPLIT_COLLISION_BOUNCE 1
+#define SPLIT_COLLISION_CRASH  2
+
+/* Draws the other player's colored marker on the active player's radar. */
+void splitDrawRadarOtherPlayer(s32 x, s32 y, f32 xOff, f32 yOff, f32 pitch);
 
 /* Top/Bottom split-screen viewports (N64 y-up coordinates, 1-px seam at y=120). */
 #define SPLIT_P1_Y0 121

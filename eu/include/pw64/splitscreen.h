@@ -5,10 +5,20 @@
 
 namespace pw64::splitscreen {
 
-// Whether 2-player split-screen (Hang Glider PoC) is enabled.
-// Controlled by the RecompFrontend General tab or PW64_SPLIT=1.
+// Whether 2-player split-screen is enabled.
+// Controlled by the RecompFrontend General tab, the title menu, or PW64_SPLIT=1.
 bool is_enabled();
 void set_enabled(bool enabled);
+
+// Player-to-player collision mode in 2P split-screen.
+// Controlled by the RecompFrontend General tab or PW64_SPLIT_COLLISION=0|1|2.
+enum class CollisionMode : uint32_t {
+    Off = 0,
+    Bounce = 1,
+    Crash = 2,
+};
+CollisionMode get_collision_mode();
+void set_collision_mode(CollisionMode mode);
 
 // Reads input for controller_num (0 = P1, 1 = P2) when split-screen is active.
 // Supports 2 SDL gamepads automatically (Pad 0 -> P1, Pad 1 -> P2) plus

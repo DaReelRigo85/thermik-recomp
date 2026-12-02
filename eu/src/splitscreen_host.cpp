@@ -34,6 +34,16 @@ std::atomic<bool> g_split_enabled{ [] {
     return env != nullptr && env[0] != '\0' && std::strcmp(env, "0") != 0;
 }() };
 
+std::atomic<uint32_t> g_collision_mode{ [] {
+    const char* env = std::getenv("PW64_SPLIT_COLLISION");
+    if (env != nullptr && env[0] != '\0') {
+        if (std::strcmp(env, "0") == 0 || std::strcmp(env, "off") == 0) return 0u;
+        if (std::strcmp(env, "2") == 0 || std::strcmp(env, "crash") == 0) return 2u;
+        return 1u;
+    }
+    return 1u;  // Default: Bounce
+}() };
+
 // ---------------------------------------------------------------------------
 //  Per-player EU RDRAM context swap table (Hang Glider Phase 0-2 PoC)
 //
@@ -228,6 +238,22 @@ void set_enabled(bool enabled) {
     }
 }
 
+CollisionMode get_collision_mode() {
+    const uint32_t v = g_collision_mode.load(std::memory_order_relaxed);
+    return (v <= 2u) ? static_cast<CollisionMode>(v) : CollisionMode::Bounce;
+}
+
+void set_collision_mode(CollisionMode mode) {
+    uint32_t v = static_cast<uint32_t>(mode);
+    if (v > 2u) v = 1u;
+    const uint32_t prev = g_collision_mode.exchange(v, std::memory_order_relaxed);
+    if (prev != v) {
+        static const char* kNames[3] = { "Off", "Bounce", "Crash" };
+        std::fprintf(stderr, "[pw64-split] 2P Player Collision: %s\n", kNames[v]);
+        std::fflush(stderr);
+    }
+}
+
 bool get_input(int controller_num, uint16_t* buttons, float* x, float* y) {
     if (controller_num < 0 || controller_num >= kMaxPlayers) {
         return false;
@@ -323,6 +349,11 @@ void pw64_set_split_enabled(uint8_t* rdram, recomp_context* ctx) {
         return;
     }
     pw64::splitscreen::set_enabled(ctx->r4 != 0);
+}
+
+void pw64_split_collision_mode(uint8_t* rdram, recomp_context* ctx) {
+    (void)rdram;
+    ctx->r2 = static_cast<uint32_t>(pw64::splitscreen::get_collision_mode());
 }
 
 }  // extern "C"
