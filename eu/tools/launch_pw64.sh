@@ -49,12 +49,14 @@ MOUNT_DIR="${PW64_MOUNT_DIR:-/mnt/smb/Pilotwings64/eu-recomp}"
 # --- Lokale Pfade auf dem Steam Deck ---
 LOCAL_DIR="$HOME/Applications"
 LOG_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/Pilotwings64Recomp"
+MODS_DIR="$LOG_DIR/mods"
 SYNC_LOG="$LOG_DIR/sync.log"
 
 # Timeouts (Sekunden), damit der Gaming Mode offline nie haengt
 TCP_TIMEOUT=2
 SMB_META_TIMEOUT=10
 SMB_DL_TIMEOUT=60
+SMB_MOD_DL_TIMEOUT=180
 SMB_UL_TIMEOUT=15
 
 # =============================================================================
@@ -227,6 +229,14 @@ is_valid_elf() {
     [ "$magic" = "7f454c46" ]
 }
 
+is_valid_zip() {
+    local f="$1"
+    [ -s "$f" ] || return 1
+    local magic
+    magic="$(head -c 2 "$f" 2>/dev/null | od -An -tx1 | tr -d ' \n')"
+    [ "$magic" = "504b" ]
+}
+
 sha256_of() {
     sha256sum "$1" 2>/dev/null | awk '{print $1}'
 }
@@ -307,10 +317,12 @@ SMB_SUBDIR="${SMB_SUBDIR%/}"
 if [ -n "$SMB_SUBDIR" ]; then
     SMB_CD_BASE="cd \"${SMB_SUBDIR}\"; "
     SMB_CD_CHANNEL="cd \"${SMB_SUBDIR}/${SAFE_CHANNEL}\"; "
+    SMB_CD_MODS="cd \"${SMB_SUBDIR}/${SAFE_CHANNEL}/mods\"; "
     SMB_CD_LOGS="cd \"${SMB_SUBDIR}/logs\"; "
 else
     SMB_CD_BASE=""
     SMB_CD_CHANNEL="cd \"${SAFE_CHANNEL}\"; "
+    SMB_CD_MODS="cd \"${SAFE_CHANNEL}/mods\"; "
     SMB_CD_LOGS="cd \"logs\"; "
 fi
 
@@ -392,6 +404,75 @@ sync_from_smb() {
     log "OK: Kanal '$CHANNEL' aktualisiert -> ${dl_hash:0:12}."
 }
 
+sync_mods_smb() {
+    command -v smbclient >/dev/null 2>&1 || return 0
+    [ -r "$CREDS_FILE" ] || return 0
+    is_smb_reachable || return 0
+
+    local ls_out
+    ls_out="$(run_smb "$SMB_META_TIMEOUT" -c "${SMB_CD_MODS}ls" 2>/dev/null || true)"
+    local mod_list
+    mod_list="$(printf '%s\n' "$ls_out" | awk '$1 ~ /\.(rtz|nrm)$/ {print $1}')"
+    [ -n "$mod_list" ] || return 0
+
+    mkdir -p "$MODS_DIR"
+    local mod_name
+    while IFS= read -r mod_name; do
+        [ -n "$mod_name" ] || continue
+        local target="$MODS_DIR/$mod_name"
+        local local_hash=""
+        if [ -f "$target" ]; then
+            local_hash="$(sha256_of "$target")"
+        fi
+
+        local tmp_sha="$MODS_DIR/.${mod_name}.sha256.tmp"
+        local tmp_mod="$MODS_DIR/.${mod_name}.tmp"
+        local remote_hash=""
+        rm -f "$tmp_sha" "$tmp_mod"
+
+        if run_smb "$SMB_META_TIMEOUT" -c "${SMB_CD_MODS}get \"${mod_name}.sha256\" \"${tmp_sha}\"" >>"$SYNC_LOG" 2>&1; then
+            remote_hash="$(awk 'NR==1 {print $1}' "$tmp_sha" 2>/dev/null | tr '[:upper:]' '[:lower:]')"
+            rm -f "$tmp_sha"
+            if [[ "$remote_hash" =~ ^[0-9a-f]{64}$ ]] && [ "$remote_hash" = "$local_hash" ]; then
+                log "OK: Mod '$mod_name' ist aktuell (${local_hash:0:12})."
+                continue
+            fi
+        else
+            rm -f "$tmp_sha"
+        fi
+
+        log "INFO: Lade Mod '$mod_name' herunter..."
+        if ! run_smb "$SMB_MOD_DL_TIMEOUT" -c "${SMB_CD_MODS}get \"${mod_name}\" \"${tmp_mod}\"" >>"$SYNC_LOG" 2>&1; then
+            log "WARN: Download von Mod '$mod_name' fehlgeschlagen - behalte lokalen Stand."
+            rm -f "$tmp_mod"
+            continue
+        fi
+
+        if ! is_valid_zip "$tmp_mod"; then
+            log "WARN: Mod '$mod_name' ist kein gueltiges ZIP/RTZ/NRM-Archiv - verwerfe."
+            rm -f "$tmp_mod"
+            continue
+        fi
+
+        local dl_hash
+        dl_hash="$(sha256_of "$tmp_mod")"
+        if [[ "$remote_hash" =~ ^[0-9a-f]{64}$ ]] && [ "$dl_hash" != "$remote_hash" ]; then
+            log "WARN: Mod '$mod_name' SHA-256 stimmt nicht (erwartet=${remote_hash:0:12}, erhalten=${dl_hash:0:12}) - verwerfe."
+            rm -f "$tmp_mod"
+            continue
+        fi
+
+        if [ "$dl_hash" = "$local_hash" ]; then
+            log "OK: Mod '$mod_name' ist bereits aktuell (${dl_hash:0:12})."
+            rm -f "$tmp_mod"
+            continue
+        fi
+
+        mv -f "$tmp_mod" "$target"
+        log "OK: Mod '$mod_name' aktualisiert -> ${dl_hash:0:12}."
+    done <<< "$mod_list"
+}
+
 sync_from_mount() {
     local src="$MOUNT_DIR/$SAFE_CHANNEL/$APPIMAGE_NAME"
     if [ ! -f "$src" ]; then
@@ -422,6 +503,49 @@ sync_from_mount() {
         log "WARN: Kopieren vom Mount fehlgeschlagen - behalte lokale Version."
         rm -f "$tmp_app"
     fi
+}
+
+sync_mods_mount() {
+    local src_dir="$MOUNT_DIR/$SAFE_CHANNEL/mods"
+    [ -d "$src_dir" ] || return 0
+
+    local src
+    for src in "$src_dir"/*.rtz "$src_dir"/*.nrm; do
+        [ -f "$src" ] || continue
+        local mod_name
+        mod_name="$(basename "$src")"
+        mkdir -p "$MODS_DIR"
+        local target="$MODS_DIR/$mod_name"
+        local local_hash="" remote_hash=""
+        [ -f "$target" ] && local_hash="$(sha256_of "$target")"
+        if [ -f "${src}.sha256" ]; then
+            remote_hash="$(awk 'NR==1 {print $1}' "${src}.sha256" 2>/dev/null | tr '[:upper:]' '[:lower:]')"
+        else
+            remote_hash="$(sha256_of "$src")"
+        fi
+
+        if [ -n "$remote_hash" ] && [ "$remote_hash" = "$local_hash" ]; then
+            log "OK: Mod '$mod_name' ist aktuell (${local_hash:0:12})."
+            continue
+        fi
+
+        local tmp_mod="$MODS_DIR/.${mod_name}.tmp"
+        rm -f "$tmp_mod"
+        if cp "$src" "$tmp_mod" && is_valid_zip "$tmp_mod"; then
+            local dl_hash
+            dl_hash="$(sha256_of "$tmp_mod")"
+            if [[ "$remote_hash" =~ ^[0-9a-f]{64}$ ]] && [ "$dl_hash" != "$remote_hash" ]; then
+                log "WARN: Mod '$mod_name' SHA-256 vom Mount stimmt nicht - verwerfe."
+                rm -f "$tmp_mod"
+                continue
+            fi
+            mv -f "$tmp_mod" "$target"
+            log "OK: Mod '$mod_name' vom Mount aktualisiert -> ${dl_hash:0:12}."
+        else
+            log "WARN: Kopieren von Mod '$mod_name' vom Mount fehlgeschlagen."
+            rm -f "$tmp_mod"
+        fi
+    done
 }
 
 # =============================================================================
@@ -479,8 +603,8 @@ if [ "$OFFLINE_MODE" = "1" ]; then
     log "INFO: Offline-Modus aktiv (--offline) - ueberspringe Sync."
 else
     case "$SYNC_MODE" in
-        smb)   sync_from_smb ;;
-        mount) sync_from_mount ;;
+        smb)   sync_from_smb; sync_mods_smb ;;
+        mount) sync_from_mount; sync_mods_mount ;;
         *)     log "WARN: Unbekannter SYNC_MODE='$SYNC_MODE' - ueberspringe Sync." ;;
     esac
 fi
