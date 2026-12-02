@@ -99,8 +99,10 @@ found="$(find "$APPDIR" -type f \( -iname '*.z64' -o -iname '*.n64' -o -iname '*
 [ -z "$found" ] || die "Game data found in AppDir: $found"
 
 echo "=== creating AppImage ==="
-rm -f "$OUT"
+chmod -R a+rX "$APPDIR"
+rm -f "$OUT" "${OUT}.sha256"
 ARCH=x86_64 "$TOOL" --appimage-extract-and-run "$APPDIR" "$OUT"
+(cd "$(dirname "$OUT")" && sha256sum "$(basename "$OUT")" > "${OUT}.sha256")
 
 echo
 echo "System libraries expected at runtime:"

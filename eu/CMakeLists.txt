@@ -201,6 +201,8 @@ if(PW64_WITH_RUNTIME AND PW64_WITH_RECOMPILED)
     endif()
 endif()
 
+include("${PW64_EU_DIR}/cmake/gfx_modern.cmake")
+
 add_executable(Pilotwings64Recomp ${PW64_SOURCES})
 if(UNIX AND NOT APPLE)
     target_link_options(Pilotwings64Recomp PRIVATE -rdynamic)
