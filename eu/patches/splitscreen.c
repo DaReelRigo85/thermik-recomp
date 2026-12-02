@@ -71,7 +71,7 @@ static Unk80364210 sP2Results __attribute__((aligned(16)));
 // extended RDRAM so two full 3D views + two HUDs never overflow N64 static pools.
 #define SPLIT_NUM_MATRICES 2048
 #define SPLIT_DL_COMMANDS 16384
-#define SPLIT_SPRITE_SLOTS 32
+#define SPLIT_SPRITE_SLOTS 64
 #define SPLIT_SPRITE_DL_LEN 48
 static Mtx sSplitMstack[2][SPLIT_NUM_MATRICES] __attribute__((aligned(16)));
 static Gfx sSplitDL[2][SPLIT_DL_COMMANDS] __attribute__((aligned(16)));
@@ -399,8 +399,16 @@ static void restoreFullViewport(Camera* cam) {
     camera_802D45C4(cam, 1.0f);
 }
 
+static s32 isSplitSupportedVehicle(u8 veh) {
+    return (veh == VEHICLE_HANG_GLIDER) ||
+           (veh == VEHICLE_ROCKET_BELT) ||
+           (veh == VEHICLE_GYROCOPTER) ||
+           (veh == VEHICLE_BIRDMAN) ||
+           (veh == VEHICLE_JUMBLE_HOPPER);
+}
+
 // ---------------------------------------------------------------------------
-//  6. gameUpdateStateTestSetup (2P Hang Glider Top/Bottom PoC + 1P original)
+//  6. gameUpdateStateTestSetup (2P Top/Bottom Split-Screen + 1P original)
 // ---------------------------------------------------------------------------
 RECOMP_PATCH s32 gameUpdateStateTestSetup(Unk80362690* arg0) {
     Unk80362690_Unk0* temp_s0;
@@ -444,10 +452,14 @@ RECOMP_PATCH s32 gameUpdateStateTestSetup(Unk80362690* arg0) {
     taskLoad();
     windObjLoad();
 
-    wantSplit = pw64_split_enabled() && !arg0->unkA4 && (arg0->unkA2 == 0) && (temp_s0->veh == VEHICLE_HANG_GLIDER);
+    wantSplit = pw64_split_enabled() && !arg0->unkA4 && (arg0->unkA2 == 0) && isSplitSupportedVehicle(temp_s0->veh);
 
     if (wantSplit) {
         Mtx4F p2Start;
+        Mtx4F* startMat = NULL;
+        f32 p2OffsetX = 6.0f;
+        u16 bgmId = BGM_HANG_GLIDER;
+        u8 veh = temp_s0->veh;
         s32 p;
 
         // Snapshot clean pre-vehicle globals into both player slots.
@@ -469,20 +481,66 @@ RECOMP_PATCH s32 gameUpdateStateTestSetup(Unk80362690* arg0) {
             uvChanTerra((u8)p, arg0->terraId);
             uvChanEnv((u8)p, arg0->envId);
 
-            D_803676F0 = (HangGliderData*)temp_s0->vehicleData;
-            // Keep contIdx = 0 for both players so D_80362690->unkC[hg->contIdx] never overflows!
+            // Keep contIdx = 0 for both players so D_80362690->unkC[contIdx] never overflows!
             // Pad routing maps contIdx 0 -> pw64_active_player() while gSplitActive == 1.
-            hangGliderLoadLevel(0, temp_s0->pilot, D_803676F0, temp_s0->unk70);
-            hangGliderEnterLeave(D_803676F0);
+            switch (veh) {
+            case VEHICLE_HANG_GLIDER:
+                D_803676F0 = (HangGliderData*)temp_s0->vehicleData;
+                hangGliderLoadLevel(0, temp_s0->pilot, D_803676F0, temp_s0->unk70);
+                hangGliderEnterLeave(D_803676F0);
+                startMat = &D_803676F0->unk10;
+                p2OffsetX = 10.0f;
+                bgmId = BGM_HANG_GLIDER;
+                sp28 = 0.5f;
+                break;
+            case VEHICLE_GYROCOPTER:
+                D_803676F4 = (GyrocopterData*)temp_s0->vehicleData;
+                gyrocopterLoadLevel(0, temp_s0->pilot, D_803676F4, temp_s0->unk70);
+                gyrocopterEnterLeave(D_803676F4);
+                startMat = &D_803676F4->unk10;
+                p2OffsetX = 5.5f;
+                bgmId = BGM_GYROCOPTER;
+                sp28 = 1.0f;
+                break;
+            case VEHICLE_ROCKET_BELT:
+                D_803676F8 = (RocketBeltData*)temp_s0->vehicleData;
+                rocketBeltLoadLevel(0, temp_s0->pilot, D_803676F8, temp_s0->unk70);
+                rocketBeltEnterLeave(D_803676F8);
+                startMat = &D_803676F8->unk10;
+                p2OffsetX = 3.0f;
+                bgmId = BGM_ROCKET_BELT;
+                sp28 = 0.5f;
+                break;
+            case VEHICLE_BIRDMAN:
+                D_80367704 = (BirdmanData*)temp_s0->vehicleData;
+                birdLoadLevel(0, temp_s0->pilot, D_80367704, temp_s0->unk70);
+                birdEnterLeave(D_80367704);
+                startMat = &D_80367704->unk10;
+                p2OffsetX = 8.0f;
+                bgmId = BGM_BIRDMAN;
+                sp28 = 1.0f;
+                break;
+            case VEHICLE_JUMBLE_HOPPER:
+                D_80367708 = (JumbleHopperData*)temp_s0->vehicleData;
+                jumbleHopperLoadLevel(0, temp_s0->pilot, D_80367708, temp_s0->unk70);
+                jumbleHopperEnterLeave(D_80367708);
+                startMat = &D_80367708->unk74;
+                p2OffsetX = 3.0f;
+                bgmId = BGM_JUMBLE_HOPPER;
+                sp28 = 0.5f;
+                break;
+            }
             applySplitViewport(temp_s0->unk70, p);
 
-            if (p == 1) {
-                uvMat4Copy(&p2Start, &D_803676F0->unk10);
-                uvMat4LocalTranslate(&p2Start, 10.0f, 0.0f, 0.0f);
+            if (p == 1 && startMat != NULL) {
+                uvMat4Copy(&p2Start, startMat);
+                uvMat4LocalTranslate(&p2Start, p2OffsetX, 0.0f, 0.0f);
                 func_802EDDEC(&p2Start);
             }
 
-            func_802EDD9C(temp_s0, &D_803676F0->unk10);
+            if (startMat != NULL) {
+                func_802EDD9C(temp_s0, startMat);
+            }
             hudInit();
             camera_802D4DE8(temp_s0->unk70, 0);
             hudText_8031D8E0(TEXT_START, 1.5f, 8.0f);
@@ -491,13 +549,13 @@ RECOMP_PATCH s32 gameUpdateStateTestSetup(Unk80362690* arg0) {
 
         pw64_player_switch(0);
         gSplitActive = 1;
-        sndSetMusic(BGM_HANG_GLIDER);
+        sndSetMusic(bgmId);
         arg0->unkA1 = 0;
         func_80313E0C(0.0f);
-        fdrSetBlen(0.5f);
+        fdrSetBlen(sp28);
         fdr_802E68B0(1);
         sndSetMusicState(MUS_STATE_PLAY_SEQ);
-        func_8033FCD0(VEHICLE_HANG_GLIDER);
+        func_8033FCD0(veh);
         uvEventPost(0xB, 0);
         return GAME_STATE_TEST_UPDATE;
     }
@@ -596,8 +654,28 @@ RECOMP_PATCH void func_802ECE94(Unk80362690* arg0) {
         pw64_player_switch(1);
         temp_s0 = &arg0->unkC[0];
         if (temp_s0->vehicleData != NULL) {
-            hangGliderEnterLeave(temp_s0->vehicleData);
-            func_802EF328(temp_s0->vehicleData);
+            switch (temp_s0->veh) {
+            case VEHICLE_HANG_GLIDER:
+                hangGliderEnterLeave(temp_s0->vehicleData);
+                func_802EF328(temp_s0->vehicleData);
+                break;
+            case VEHICLE_GYROCOPTER:
+                gyrocopterEnterLeave(temp_s0->vehicleData);
+                func_802F5F80(temp_s0->vehicleData);
+                break;
+            case VEHICLE_ROCKET_BELT:
+                rocketBeltEnterLeave(temp_s0->vehicleData);
+                func_80325100(temp_s0->vehicleData);
+                break;
+            case VEHICLE_JUMBLE_HOPPER:
+                jumbleHopperEnterLeave(temp_s0->vehicleData);
+                func_802FA290(temp_s0->vehicleData);
+                break;
+            case VEHICLE_BIRDMAN:
+                birdEnterLeave(temp_s0->vehicleData);
+                bird_802CC51C(temp_s0->vehicleData);
+                break;
+            }
             hud_8031DAA8(0, 0.0f);
             hudGetState()->renderFlags = 0;
             temp_s0->unk7C = 0;
@@ -676,7 +754,7 @@ static void splitRenderDivider(void) {
     gDPSetCycleType(gGfxDisplayListHead++, G_CYC_2CYCLE);
 }
 
-static s32 splitHangGliderUpdate(Unk80362690* arg0) {
+static s32 splitVehicleUpdate(Unk80362690* arg0) {
     Unk80362690_Unk0* sp6C;
     u8 sp6B;
     f32 sp64;
@@ -698,24 +776,76 @@ static s32 splitHangGliderUpdate(Unk80362690* arg0) {
     func_802F89A0(D_80362E88);
     windObjFrameUpdate();
 
-    // Per-player Hang Glider physics, status & shadow
+    // Per-player vehicle physics, status & shadow
     for (p = 0; p < 2; p++) {
         pw64_player_switch(p);
         sp6C = &arg0->unkC[0];
-        D_803676F0 = (HangGliderData*)sp6C->vehicleData;
 
         if (!sPlayerDone[p]) {
-            hangGliderMovementFrame(D_803676F0, arg0->state);
-            switch (D_803676F0->unk8C) {
-            case 0: sp6B = 1; break;
-            case 1: sp6B = 2; break;
-            case 2: sp6B = 3; break;
-            case 3: sp6B = 4; break;
-            case 4: sp6B = 5; break;
-            default: sp6B = 1; break;
+            sp6B = 1;
+            switch (sp6C->veh) {
+            case VEHICLE_HANG_GLIDER:
+                D_803676F0 = (HangGliderData*)sp6C->vehicleData;
+                hangGliderMovementFrame(D_803676F0, arg0->state);
+                switch (D_803676F0->unk8C) {
+                case 0: sp6B = 1; break;
+                case 1: sp6B = 2; break;
+                case 2: sp6B = 3; break;
+                case 3: sp6B = 4; break;
+                case 4: sp6B = 5; break;
+                }
+                func_802EDAF0(sp6C, &D_803676F0->unk10, D_803676F0->unk10.m[3][2], D_803676F0->unk1B0, sp6C->unk24, 1.0f,
+                              D_803676F0->unk8, D_803676F0->unk4, D_803676F0->unk8D, D_803676F0->unkE8, sp6B);
+                break;
+            case VEHICLE_GYROCOPTER:
+                D_803676F4 = (GyrocopterData*)sp6C->vehicleData;
+                gyrocopterMovementFrame(D_803676F4, arg0->state);
+                switch (D_803676F4->unkC0) {
+                case 0: sp6B = 1; break;
+                case 1: sp6B = 2; break;
+                case 2: sp6B = 3; break;
+                case 3: sp6B = 4; break;
+                case 4: sp6B = (D_803676F4->unk5F == 0) ? 2 : 5; break;
+                }
+                func_802EDAF0(sp6C, &D_803676F4->unk10, D_803676F4->unk10.m[3][2], D_803676F4->unk1A8, D_803676F4->unk54,
+                              D_803676F4->fuel, D_803676F4->elapsedTime, D_803676F4->unk4, D_803676F4->unkC1, D_803676F4->unkD0, sp6B);
+                if (sp6B == 5) {
+                    sp6C->unkA = 5;
+                }
+                break;
+            case VEHICLE_ROCKET_BELT:
+                D_803676F8 = (RocketBeltData*)sp6C->vehicleData;
+                rocketBeltMovementFrame(D_803676F8, arg0->state);
+                switch (D_803676F8->unk90) {
+                case 0:
+                case 1: sp6B = 1; break;
+                case 2: sp6B = 3; break;
+                case 3: sp6B = 4; break;
+                case 4: sp6B = 5; break;
+                }
+                func_802EDAF0(sp6C, &D_803676F8->unk10, D_803676F8->unk10.m[3][2], D_803676F8->unk1F4, D_803676F8->unk114,
+                              D_803676F8->unkF8, D_803676F8->unk8, D_803676F8->unk4, D_803676F8->unk91, D_803676F8->unkE8, sp6B);
+                break;
+            case VEHICLE_JUMBLE_HOPPER:
+                D_80367708 = (JumbleHopperData*)sp6C->vehicleData;
+                jumbleHopperMovementFrame(D_80367708, arg0->state);
+                sp6B = (D_80367708->unk4C == 0xA) ? 5 : 1;
+                func_802EDAF0(sp6C, &D_80367708->unk74, D_80367708->unk74.m[3][2], D_80367708->unk180, 0.0f, 1.0f,
+                              D_80367708->unk8, D_80367708->unk4, 0, D_80367708->unk4F, sp6B);
+                break;
+            case VEHICLE_BIRDMAN:
+                D_80367704 = (BirdmanData*)sp6C->vehicleData;
+                birdMovementFrame(D_80367704, arg0->state);
+                switch (D_80367704->unk104) {
+                case 0: sp6B = 1; break;
+                case 3: sp6B = 5; break;
+                case 1: sp6B = 3; break;
+                case 2: sp6B = 4; break;
+                }
+                func_802EDAF0(sp6C, &D_80367704->unk10, D_80367704->unk10.m[3][2], D_80367704->unk224, 0.0f, 1.0f,
+                              D_80367704->unk8, D_80367704->unk4, 0, D_80367704->unk15C, sp6B);
+                break;
             }
-            func_802EDAF0(sp6C, &D_803676F0->unk10, D_803676F0->unk10.m[3][2], D_803676F0->unk1B0, sp6C->unk24, 1.0f,
-                          D_803676F0->unk8, D_803676F0->unk4, D_803676F0->unk8D, D_803676F0->unkE8, sp6B);
 
             if (sp6C->unkA == 5) {
                 sPlayerDone[p] = 1;
@@ -755,6 +885,7 @@ static s32 splitHangGliderUpdate(Unk80362690* arg0) {
     uvEventPost(0x16, 0);
     if (taskFrameUpdate(&arg0->unkC[0].unk2C, arg0->unkC[0].unk20) == 1) {
         sPlayerDone[0] = 1;
+        sPlayerDone[1] = 1;
     }
     if (sPlayerDone[0] && sPlayerDone[1]) {
         gameState = GAME_STATE_RESULTS;
@@ -786,6 +917,28 @@ static s32 splitHangGliderUpdate(Unk80362690* arg0) {
     sp6C = &arg0->unkC[0];
     if ((demoButtonPress(0, START_BUTTON) != 0) && (demoButtonCheck(0, A_BUTTON) == 0)) {
         if ((sp6C->unkA != 3) && (sp6C->unkA != 4)) {
+            s32 savedUseFuel[2] = { 0, 0 };
+            f32 savedE8[2] = { 0.0f, 0.0f };
+            f32 savedF0[2] = { 0.0f, 0.0f };
+            u8 pausedVeh = sp6C->veh;
+
+            if (pausedVeh == VEHICLE_GYROCOPTER) {
+                for (p = 0; p < 2; p++) {
+                    GyrocopterData* gc;
+                    pw64_player_switch(p);
+                    gc = (GyrocopterData*)arg0->unkC[0].vehicleData;
+                    savedUseFuel[p] = gc->usingFuel;
+                    savedE8[p] = gc->unkE8;
+                    savedF0[p] = gc->unkF0;
+                    gc->usingFuel = FALSE;
+                    gc->unkE8 = 0.0f;
+                    gc->unkF0 = 0.0f;
+                    func_802F50CC(gc);
+                }
+                pw64_player_switch(0);
+                sp6C = &arg0->unkC[0];
+            }
+
             gSplitRenderPlayer = -1;
             restoreFullViewport(sp6C->unk70);
             uvEventPost(0x12, 0);
@@ -821,6 +974,20 @@ static s32 splitHangGliderUpdate(Unk80362690* arg0) {
             sndSetMusicState(MUS_STATE_PAUSE_EXIT);
             D_8034F850 = sp5C;
             uvEventPost(0x13, 0);
+
+            if (pausedVeh == VEHICLE_GYROCOPTER && gSplitActive) {
+                for (p = 0; p < 2; p++) {
+                    GyrocopterData* gc;
+                    pw64_player_switch(p);
+                    gc = (GyrocopterData*)arg0->unkC[0].vehicleData;
+                    gc->usingFuel = savedUseFuel[p];
+                    gc->unkE8 = savedE8[p];
+                    gc->unkF0 = savedF0[p];
+                    func_802F50CC(gc);
+                }
+                pw64_player_switch(0);
+                sp6C = &arg0->unkC[0];
+            }
         }
     }
 
@@ -861,7 +1028,7 @@ RECOMP_PATCH s32 gameUpdateStateTestUpdate(Unk80362690* arg0) {
     GyrocopterData* sp40;
 
     if (gSplitActive) {
-        return splitHangGliderUpdate(arg0);
+        return splitVehicleUpdate(arg0);
     }
 
     // ---- Original single-player path ----

@@ -48,13 +48,31 @@ struct SwapRegion {
 
 constexpr SwapRegion kEuSwapRegions[] = {
     { 0x80366804u, 0x008Cu },  // game.c: D_80362698.unkC[0] (Unk80362690_Unk0)
-    { 0x8036B860u, 0x0004u },  // game.c: D_803676F0 (HangGliderData*)
+    { 0x8036B860u, 0x001Cu },  // game.c: D_803676F0..D_80367708 (all 7 vehicle Data* pointers)
     { 0x80352438u, 0x0080u },  // code_51E30.c: blend tree D_8034E788..D_8034E804
+    // Hang Glider
     { 0x8036BBB0u, 0x0514u },  // hang_glider0.c: D_80367A40..D_80367DA0 + D_80367F50
     { 0x803530A0u, 0x0008u },  // hang_glider0.c: D_8034F1B0, D_8034F1B4
     { 0x8036C210u, 0x0270u },  // hang_glider2.c: D_803680A0..D_8036830C
     { 0x803530B0u, 0x0008u },  // hang_glider2.c: D_8034F1C0, D_8034F1C4
     { 0x8036C480u, 0x0008u },  // hang_glider_sound.c: sHgSoundEventCbInfo
+    // Rocket Belt
+    { 0x80375290u, 0x0510u },  // code_AE460.c: D_80371120, D_803712D0, D_80371480
+    { 0x80353C60u, 0x000Cu },  // code_AE460.c: D_8034FBA0, D_8034FBA4, D_8034FBA8
+    { 0x803757A0u, 0x0254u },  // rocket_belt.c: D_80371630..D_80371880
+    { 0x80375A00u, 0x0008u },  // rocket_belt_sound.c: sRbSoundEventCbInfo
+    // Gyrocopter
+    { 0x8036C4E0u, 0x0510u },  // code_7C4C0.c: D_80368370, D_80368520, D_803686D0
+    { 0x80353260u, 0x0008u },  // code_7C4C0.c: D_8034F370, D_8034F374
+    { 0x80353270u, 0x0008u },  // code_7CF30.c: D_8034F380, D_8034F384
+    { 0x8036D1E0u, 0x0250u },  // gyrocopter.c: D_80369070, D_80369178
+    { 0x8036D6ECu, 0x0004u },  // gyrocopter.c: D_8036957C, D_8036957E
+    { 0x8036DFC0u, 0x0008u },  // gyrocopter_sound.c: D_80369E50
+    // Birdman
+    { 0x8035D544u, 0x0004u },  // birdman0.c: D_803593E4 (camera look flag)
+    { 0x80352684u, 0x000Cu },  // birdman2.c: D_8034E9D4 (Vec3F)
+    { 0x8035D550u, 0x0250u },  // birdman2.c: D_803593F0, D_803594F8, D_8035963C
+    // Shared per-player subsystems (Shadow, Camera, HUD)
     { 0x80354520u, 0x001Cu },  // shadow.c: D_80350460..D_80350478
     { 0x80352690u, 0x0008u },  // camera.c: D_8034E9E0, D_8034E9E4
     { 0x8035DB84u, 0x0004u },  // camera.c: D_80359A24

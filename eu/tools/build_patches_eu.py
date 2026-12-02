@@ -152,7 +152,7 @@ def adapt_source(src: Path) -> Path:
         assert text.count(old_sc) == 2, "EU adapter: expected 2 gEXSetScissorWideFrame calls in patches/hud.c"
         text = text.replace(old_sc, new_sc)
 
-        # 4. Split-screen: Hang Glider compact half-height HUD
+        # 4. Split-screen: compact half-height HUDs for all supported 2P vehicles
         old_hg = "RECOMP_PATCH void hudDrawHangGlider(HUDState* hud) {\n"
         new_hg = (
             "RECOMP_PATCH void hudDrawHangGlider(HUDState* hud) {\n"
@@ -171,6 +171,87 @@ def adapt_source(src: Path) -> Path:
         )
         assert old_hg in text, "EU adapter: expected hudDrawHangGlider in patches/hud.c"
         text = text.replace(old_hg, new_hg, 1)
+
+        old_rb = "RECOMP_PATCH void hudDrawRocketPack(HUDState* hud) {\n"
+        new_rb = (
+            "RECOMP_PATCH void hudDrawRocketPack(HUDState* hud) {\n"
+            "    if (gSplitRenderPlayer >= 0) {\n"
+            "        s32 yBase = (gSplitRenderPlayer == 0) ? SPLIT_P1_Y0 : SPLIT_P2_Y0;\n"
+            "        alignBegin(ALIGN_LEFT);\n"
+            "        hudDrawSpeed(27, yBase + 22, (s32)hud->speed, 0);\n"
+            "        hudDrawFuel(98, yBase + 22, hud->fuel);\n"
+            "        hudDrawTimer(27, yBase + 105, hud->elapsedTime);\n"
+            "        alignEnd();\n"
+            "        alignBegin(ALIGN_RIGHT);\n"
+            "        hudSeaLevel(235, yBase + 22, (s32)hud->altSeaLevel);\n"
+            "        hudDrawRadar(215, yBase + 105, hud->att.x, hud->att.y, hud->att.heading, hud->att.pitch, &hud->radar);\n"
+            "        alignEnd();\n"
+            "        return;\n"
+            "    }\n"
+        )
+        assert old_rb in text, "EU adapter: expected hudDrawRocketPack in patches/hud.c"
+        text = text.replace(old_rb, new_rb, 1)
+
+        old_gc = "RECOMP_PATCH void hudDrawGyrocopter(HUDState* hud) {\n"
+        new_gc = (
+            "RECOMP_PATCH void hudDrawGyrocopter(HUDState* hud) {\n"
+            "    if (gSplitRenderPlayer >= 0) {\n"
+            "        s32 yBase = (gSplitRenderPlayer == 0) ? SPLIT_P1_Y0 : SPLIT_P2_Y0;\n"
+            "        alignBegin(ALIGN_LEFT);\n"
+            "        hudDrawSpeed(27, yBase + 22, (s32)hud->speed, 0);\n"
+            "        hudDrawFuel(98, yBase + 22, hud->fuel);\n"
+            "        hudDrawThrottle(27, yBase + 52, hud->power);\n"
+            "        hudDrawTimer(27, yBase + 105, hud->elapsedTime);\n"
+            "        alignEnd();\n"
+            "        alignBegin(ALIGN_RIGHT);\n"
+            "        hudSeaLevel(235, yBase + 22, (s32)hud->altSeaLevel);\n"
+            "        hudDrawRadar(215, yBase + 105, hud->att.x, hud->att.y, hud->att.heading, hud->att.pitch, &hud->radar);\n"
+            "        alignEnd();\n"
+            "        if (hud->renderFlags & HUD_RENDER_RETICLE) {\n"
+            "            s32 ry = yBase + (s32)((hud->reticleY * (f32)SPLIT_HALF_H) / (f32)SCREEN_HEIGHT);\n"
+            "            hudDrawAimReticle((s32)hud->reticleX, ry, 0);\n"
+            "        }\n"
+            "        return;\n"
+            "    }\n"
+        )
+        assert old_gc in text, "EU adapter: expected hudDrawGyrocopter in patches/hud.c"
+        text = text.replace(old_gc, new_gc, 1)
+
+        old_jh = "RECOMP_PATCH void hudDrawJumbleHopper(HUDState* hud) {\n"
+        new_jh = (
+            "RECOMP_PATCH void hudDrawJumbleHopper(HUDState* hud) {\n"
+            "    if (gSplitRenderPlayer >= 0) {\n"
+            "        s32 yBase = (gSplitRenderPlayer == 0) ? SPLIT_P1_Y0 : SPLIT_P2_Y0;\n"
+            "        alignBegin(ALIGN_LEFT);\n"
+            "        hudDrawSpeed(27, yBase + 22, (s32)hud->speed, 0);\n"
+            "        hudDrawTimer(27, yBase + 105, hud->elapsedTime);\n"
+            "        alignEnd();\n"
+            "        alignBegin(ALIGN_RIGHT);\n"
+            "        hudSeaLevel(235, yBase + 22, (s32)hud->altSeaLevel);\n"
+            "        hudDrawRadar(215, yBase + 105, hud->att.x, hud->att.y, hud->att.heading, hud->att.pitch, &hud->radar);\n"
+            "        alignEnd();\n"
+            "        return;\n"
+            "    }\n"
+        )
+        assert old_jh in text, "EU adapter: expected hudDrawJumbleHopper in patches/hud.c"
+        text = text.replace(old_jh, new_jh, 1)
+
+        old_bm = "RECOMP_PATCH void hudDrawBirdman(HUDState* hud) {\n"
+        new_bm = (
+            "RECOMP_PATCH void hudDrawBirdman(HUDState* hud) {\n"
+            "    if (gSplitRenderPlayer >= 0) {\n"
+            "        s32 yBase = (gSplitRenderPlayer == 0) ? SPLIT_P1_Y0 : SPLIT_P2_Y0;\n"
+            "        alignBegin(ALIGN_LEFT);\n"
+            "        hudDrawSpeed(27, yBase + 22, (s32)hud->speed, 0);\n"
+            "        alignEnd();\n"
+            "        alignBegin(ALIGN_RIGHT);\n"
+            "        hudSeaLevel(235, yBase + 22, (s32)hud->altSeaLevel);\n"
+            "        alignEnd();\n"
+            "        return;\n"
+            "    }\n"
+        )
+        assert old_bm in text, "EU adapter: expected hudDrawBirdman in patches/hud.c"
+        text = text.replace(old_bm, new_bm, 1)
 
         out = GEN_SRC / "hud.c"
         out.write_text(text, encoding="utf-8", newline="\n")
