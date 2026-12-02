@@ -285,6 +285,15 @@ def adapt_source(src: Path) -> Path:
         assert old_bm in text, "EU adapter: expected hudDrawBirdman in patches/hud.c"
         text = text.replace(old_bm, new_bm, 1)
 
+        # Phase 5: Fullscreen Online mode also draws the remote partner's colored radar marker
+        old_fs_radar = "hudDrawRadar(215, 222, hud->att.x, hud->att.y, hud->att.heading, hud->att.pitch, &hud->radar);"
+        new_fs_radar = (
+            "hudDrawRadar(215, 222, hud->att.x, hud->att.y, hud->att.heading, hud->att.pitch, &hud->radar);\n"
+            "    if (gOnlineActive) { splitDrawRadarOtherPlayer(215, 222, hud->att.x, hud->att.y, hud->att.pitch); }"
+        )
+        assert old_fs_radar in text, "EU adapter: expected fullscreen hudDrawRadar in patches/hud.c"
+        text = text.replace(old_fs_radar, new_fs_radar)
+
         out = GEN_SRC / "hud.c"
         out.write_text(text, encoding="utf-8", newline="\n")
         return out

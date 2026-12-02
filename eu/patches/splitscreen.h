@@ -11,6 +11,78 @@ s32 pw64_active_player(void);
 void pw64_set_split_enabled(s32 enabled);
 s32 pw64_split_collision_mode(void);
 
+/* Phase 5: Internet Online Multiplayer host bridges (eu/src/online_host.cpp). */
+#define ONLINE_ROLE_OFFLINE 0
+#define ONLINE_ROLE_HOST    1
+#define ONLINE_ROLE_GUEST   2
+
+#define ONLINE_STATE_IDLE        0
+#define ONLINE_STATE_CONNECTING  1
+#define ONLINE_STATE_WAITING     2
+#define ONLINE_STATE_CONNECTED   3
+#define ONLINE_STATE_ERROR       4
+
+#define ONLINE_EVENT_COLLISION   1
+#define ONLINE_EVENT_RING_CLEAR  2
+#define ONLINE_EVENT_BALL_POP    3
+#define ONLINE_EVENT_TARGET_HIT  4
+
+typedef struct {
+    u32 phase;      /* 0=lobby, 1=pilot_ready, 2=launching, 3=in_flight, 4=results */
+    u32 launchSeq;  /* incremented by Host each test start / retry */
+    u32 pilot;      /* 0..5 */
+    u32 veh;        /* 0..6 */
+    u32 cls;        /* 0..3 */
+    u32 test;       /* 0..3 */
+    u32 collMode;   /* 0=off, 1=bounce, 2=crash */
+    u32 menuAction; /* 0=none, 1=retry, 2=tests, 3=pilots */
+} OnlineLobbyInfo;
+
+typedef struct {
+    u32 seq;
+    f32 simTime;
+    u32 veh;
+    u32 flags;      /* bit0=finished, bit1=crashed, bit2=water, bit3=validPose */
+    f32 pose[16];
+    f32 vel[3];
+    u32 status;
+    u32 ringsCleared;
+    u32 ballsPopped;
+    u32 targetsHit;
+    s32 ringPts;
+    s32 ballPts;
+    s32 targetPts;
+    s32 hoverPts;
+    s32 skyPts;
+    s32 impactPts;
+    s32 accuracyPts;
+    s32 timePts;
+    s32 altPts;
+    s32 penaltyPts;
+    s32 cannonPts[4];
+    s32 cannonTotal;
+    s32 totalScore;
+    f32 flightTime;
+} OnlineStatePacket;
+
+s32 pw64_online_mode(void);
+u32 pw64_online_status(void);
+void pw64_online_host_start(void);
+void pw64_online_join_start(const char* code6);
+void pw64_online_disconnect(void);
+void pw64_online_get_code(char* out7);
+void pw64_online_get_error(char* out32);
+void pw64_online_get_relay(char* out48);
+s32 pw64_online_get_env_join(char* out7);
+s32 pw64_online_sync_lobby(const OnlineLobbyInfo* localInfo, OnlineLobbyInfo* remoteInfo);
+void pw64_online_send_state(const OnlineStatePacket* pkt);
+s32 pw64_online_recv_state(OnlineStatePacket* outPkt);
+void pw64_online_send_event(u32 type, u32 a, u32 b);
+s32 pw64_online_poll_event(u32* out3);
+u32 pw64_online_poll_key(void);
+
+extern s32 gOnlineActive;
+
 #define SPLIT_COLLISION_OFF    0
 #define SPLIT_COLLISION_BOUNCE 1
 #define SPLIT_COLLISION_CRASH  2
