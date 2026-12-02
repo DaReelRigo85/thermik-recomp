@@ -91,12 +91,13 @@ constexpr SwapRegion kEuSwapRegions[] = {
     { 0x80375AD0u, 0x01E4u },  // skydiving.c: D_80371960..D_8037196C, D_80371970[4], D_80371B40
     { 0x80375CC0u, 0x0108u },  // code_BA190.c: D_80371B50
     { 0x80375E20u, 0x0008u },  // sdsound.c: D_80371CB0
-    // Shared per-player subsystems (Shadow, Camera, HUD)
+    // Shared per-player subsystems (Shadow, Camera, HUD, Scoring)
     { 0x80354520u, 0x001Cu },  // shadow.c: D_80350460..D_80350478
     { 0x80352690u, 0x0008u },  // camera.c: D_8034E9E0, D_8034E9E4
     { 0x8035DB84u, 0x0004u },  // camera.c: D_80359A24
     { 0x803538E0u, 0x0008u },  // hud.c: D_8034F910, D_8034F914
     { 0x80370718u, 0x0C80u },  // hud.c: sHudState (0xC7C) + D_8036D224
+    { 0x80353C90u, 0x0004u },  // code_B2900.c: D_8034FBD0 (current player Unk80364210*)
 };
 
 constexpr size_t compute_total_swap_bytes() {

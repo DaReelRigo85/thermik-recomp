@@ -96,4 +96,9 @@ symbols = [
     { name = "D_80359AAC", vram = 0x8035DC0C },
     { name = "D_80371960", vram = 0x80375AD0 },
     { name = "D_80371970", vram = 0x80375AE0 },
+    # Phase 4 EU Pilot Select globals (verified from eu/pilotwings64.eu.elf)
+    { name = "D_80367868", vram = 0x8036B9D8 },
+    { name = "D_8034EDC0", vram = 0x80352CA0 },
+    { name = "D_8034EF74", vram = 0x80352DB4 },
+    { name = "D_8034EF78", vram = 0x80352DB8 },
 ]

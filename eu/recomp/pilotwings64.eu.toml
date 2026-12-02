@@ -68,6 +68,11 @@ ignored = [
     "hudDrawCannonball",
     "hudDrawLowFuel",
     "hudDrawStartText",
+    # Phase 4: EU 2-Player Separate Pilot Select & 2P Results Scoreboard (eu/patches/splitscreen.c)
+    "gameUpdateStatePilotSelect",
+    "func_802DE5B0",
+    "gameUpdateStateResults",
+    "gameUpdateStateResultsCB",
 ]
 
 # _uvScDlistRecover writes SP_STATUS_REG to halt/reset RSP.

@@ -19,31 +19,39 @@
 #include <uv_memory.h>
 #include <uv_model.h>
 #include <uv_sprite.h>
+#include <uv_string.h>
 #include <uv_texture.h>
 #include <uv_vector.h>
 
+#include "app/balls.h"
+#include "app/bonus.h"
 #include "app/camera.h"
 #include "app/cannonball.h"
 #include "app/demo.h"
 #include "app/env_sound.h"
 #include "app/environment.h"
 #include "app/fdr.h"
+#include "app/file_menu.h"
 #include "app/game.h"
 #include "app/gyrocopter.h"
 #include "app/hang_glider.h"
+#include "app/hover_pads.h"
 #include "app/hud.h"
 #include "app/jumble_hopper.h"
 #include "app/level.h"
 #include "app/menu.h"
 #include "app/menu_utils.h"
 #include "app/pads.h"
+#include "app/pilot_select.h"
 #include "app/proxanim.h"
 #include "app/results.h"
+#include "app/rings.h"
 #include "app/rocket_belt.h"
 #include "app/save.h"
 #include "app/skydiving.h"
 #include "app/snd.h"
 #include "app/spath.h"
+#include "app/targets.h"
 #include "app/task.h"
 #include "app/test_menu.h"
 #include "app/text_data.h"
@@ -66,6 +74,46 @@
 // ---------------------------------------------------------------------------
 s32 gSplitActive = 0;
 s32 gSplitRenderPlayer = -1;
+
+// Phase 4 (designed flat & POD-serializable for Phase 5 Online Multiplayer sync)
+#define SPLIT_STATUS_ACTIVE     0
+#define SPLIT_STATUS_LANDED_OK  1
+#define SPLIT_STATUS_LANDED_OUT 2
+#define SPLIT_STATUS_CRASHED    3
+#define SPLIT_STATUS_WATER      4
+#define SPLIT_STATUS_TIMEOUT    5
+
+typedef struct {
+    u16 pilot;
+    u8 veh;
+    u8 cls;
+    u8 test;
+    u8 status;
+    u8 ringsCleared;
+    u8 ballsPopped;
+    u8 targetsHit;
+    u8 finished;
+    s16 ringPts;
+    s16 ballPts;
+    s16 targetPts;
+    s16 hoverPts;
+    s16 skyPts;
+    s16 impactPts;
+    s16 accuracyPts;
+    s16 timePts;
+    s16 altPts;
+    s16 penaltyPts;
+    s16 cannonPts[4];
+    s16 cannonTotal;
+    s16 totalScore;
+    f32 flightTime;
+} SplitPlayerStats;
+
+static SplitPlayerStats sSplitStats[2];
+static u16 sSplitPilot[2] = { PILOT_LARK, PILOT_GOOSE };
+static s32 sSplitPilotInitialized = 0;
+static s32 sSplitPilotPickStep = -1;
+static s32 sSplitResultsPending = 0;
 
 static u8 sPlayerDone[2];
 static s32 sSkyBelowLoaded = 0;
@@ -129,6 +177,10 @@ extern s32 D_80359AA8;
 extern s32 D_80359AAC;
 extern s32 D_80371960;
 extern Unk80371970 D_80371970[4];
+extern Unk80367868 D_80367868;
+extern u8 D_8034EDC0;
+extern f32 D_8034EF74;
+extern f32 D_8034EF78;
 
 // Verified EU text IDs (from eu/pilotwings64.eu.elf; differ from US text_data.h)
 #define EU_TEXT_START     0x00B0
@@ -139,8 +191,15 @@ extern Unk80371970 D_80371970[4];
 #define EU_TEXT_C_MISS    0x00A4
 #define EU_TEXT_C_POINTS  0x01B9
 #define EU_TEXT_C_PERFECT 0x00B2
+#define EU_TEXT_PILOT_SEL 0x0198
+#define EU_TEXT_LARK      0x0019
+#define EU_TEXT_KIWI      0x0183
+#define EU_TEXT_GOOSE     0x012B
+#define EU_TEXT_IBIS      0x00D1
+#define EU_TEXT_HAWK      0x003C
+#define EU_TEXT_ROBIN     0x0094
 
-// Helpers declared in game.c / pause / gyrocopter / hud / snd / cannonball
+// Helpers declared in game.c / pause / gyrocopter / hud / snd / cannonball / level / results
 void func_802EBBC8(Unk80362690* arg0);
 s32 func_8032CF28(Unk80362690* arg0);
 void func_8032CC44(Unk80362690* arg0);
@@ -148,6 +207,15 @@ void func_8032D51C(s32 arg0);
 void func_8033E3A8(s32 arg0);
 void func_802F50CC(GyrocopterData* arg0);
 s32 cannonEndAllTgts(CannonballData* cbData);
+void levelComputeAppend(u8 pilot, u8 veh);
+s32 func_802FB308(JumbleHopperData* arg0);
+void func_802F041C(HangGliderData* arg0);
+void func_802F764C(GyrocopterData* arg0);
+void func_80325E1C(RocketBeltData* arg0);
+void bird_802CD0F8(BirdmanData* arg0);
+void func_802EEB00(HangGliderData* arg0, u8 arg1);
+void func_802F56B4(GyrocopterData* arg0, u8 arg1);
+void func_803273C8(RocketBeltData* arg0, u8 arg1);
 void hud_8031A378(void);
 void hudDrawRect(s32 x, s32 y, s32 width, s32 height, s32 penWidth, u8 r, u8 g, u8 b, u8 a);
 void hudDrawRadar(s32 x, s32 y, f32 xOff, f32 yOff, f32 heading, f32 pitch, HUDRadar* radar);
@@ -283,6 +351,7 @@ RECOMP_PATCH void uvEventRemoveCb(EventCallbackInfo arg0, ...) {
 
 // ---------------------------------------------------------------------------
 //  3. Controller routing: pad 0 maps to active player during split-screen
+//     and accepts Pad 1 (with Pad 0 fallback) while P2 picks their pilot.
 // ---------------------------------------------------------------------------
 static s32 splitPadIndex(s32 idx) {
     if (gSplitActive && idx == 0) {
@@ -292,10 +361,23 @@ static s32 splitPadIndex(s32 idx) {
 }
 
 RECOMP_PATCH f32 uvControllerGetStick(s32 contIdx, s32 axis) {
+    if (sSplitPilotPickStep == 1 && contIdx == 0) {
+        f32 p2 = gControllerInfo[1].stickAxes[axis];
+        if (p2 > 0.1f || p2 < -0.1f) {
+            return p2;
+        }
+        return gControllerInfo[0].stickAxes[axis];
+    }
     return gControllerInfo[splitPadIndex(contIdx)].stickAxes[axis];
 }
 
 RECOMP_PATCH s32 uvControllerButtonCheck(s32 idx, s32 mask) {
+    if (sSplitPilotPickStep == 1 && idx == 0) {
+        if ((gControllerInfo[1].button | gControllerInfo[0].button) & mask) {
+            return 1;
+        }
+        return 0;
+    }
     if (gControllerInfo[splitPadIndex(idx)].button & mask) {
         return 1;
     }
@@ -303,21 +385,42 @@ RECOMP_PATCH s32 uvControllerButtonCheck(s32 idx, s32 mask) {
 }
 
 RECOMP_PATCH s32 uvControllerGetButton(s32 idx) {
+    if (sSplitPilotPickStep == 1 && idx == 0) {
+        return gControllerInfo[1].button | gControllerInfo[0].button;
+    }
     return gControllerInfo[splitPadIndex(idx)].button;
 }
 
 RECOMP_PATCH s32 uvControllerButtonPress(s32 idx, s32 button) {
-    s32 p = splitPadIndex(idx);
-    if ((gControllerInfo[p].button & button) && !(gControllerInfo[p].prevButton & button)) {
-        return 1;
+    if (sSplitPilotPickStep == 1 && idx == 0) {
+        if (((gControllerInfo[1].button & button) && !(gControllerInfo[1].prevButton & button)) ||
+            ((gControllerInfo[0].button & button) && !(gControllerInfo[0].prevButton & button))) {
+            return 1;
+        }
+        return 0;
+    }
+    {
+        s32 p = splitPadIndex(idx);
+        if ((gControllerInfo[p].button & button) && !(gControllerInfo[p].prevButton & button)) {
+            return 1;
+        }
     }
     return 0;
 }
 
 RECOMP_PATCH s32 uvControllerButtonRelease(s32 idx, s32 button) {
-    s32 p = splitPadIndex(idx);
-    if (!(gControllerInfo[p].button & button) && (gControllerInfo[p].prevButton & button)) {
-        return 1;
+    if (sSplitPilotPickStep == 1 && idx == 0) {
+        if ((!(gControllerInfo[1].button & button) && (gControllerInfo[1].prevButton & button)) ||
+            (!(gControllerInfo[0].button & button) && (gControllerInfo[0].prevButton & button))) {
+            return 1;
+        }
+        return 0;
+    }
+    {
+        s32 p = splitPadIndex(idx);
+        if (!(gControllerInfo[p].button & button) && (gControllerInfo[p].prevButton & button)) {
+            return 1;
+        }
     }
     return 0;
 }
@@ -444,6 +547,34 @@ static s32 isSplitSupportedVehicle(u8 veh) {
            (veh == VEHICLE_JUMBLE_HOPPER);
 }
 
+static void splitEnsurePilots(u16 fallbackP1Pilot) {
+    if (!sSplitPilotInitialized) {
+        sSplitPilot[0] = (fallbackP1Pilot < PILOT_COUNT) ? fallbackP1Pilot : PILOT_LARK;
+        sSplitPilot[1] = (u16)((sSplitPilot[0] + 1) % PILOT_COUNT);
+        sSplitPilotInitialized = 1;
+    } else {
+        if (sSplitPilot[0] >= PILOT_COUNT) {
+            sSplitPilot[0] = PILOT_LARK;
+        }
+        if (sSplitPilot[1] >= PILOT_COUNT) {
+            sSplitPilot[1] = (u16)((sSplitPilot[0] + 1) % PILOT_COUNT);
+        }
+    }
+}
+
+static void splitResetStats(u8 veh, u8 cls, u8 test) {
+    s32 p;
+    uvMemSet(sSplitStats, 0, sizeof(sSplitStats));
+    for (p = 0; p < 2; p++) {
+        sSplitStats[p].pilot = sSplitPilot[p];
+        sSplitStats[p].veh = veh;
+        sSplitStats[p].cls = cls;
+        sSplitStats[p].test = test;
+        sSplitStats[p].status = SPLIT_STATUS_ACTIVE;
+    }
+    sSplitResultsPending = 0;
+}
+
 // ---------------------------------------------------------------------------
 //  6. gameUpdateStateTestSetup (2P Top/Bottom Split-Screen + 1P original)
 // ---------------------------------------------------------------------------
@@ -456,6 +587,7 @@ RECOMP_PATCH s32 gameUpdateStateTestSetup(Unk80362690* arg0) {
     sp28 = 1.0f;
     gSplitActive = 0;
     gSplitRenderPlayer = -1;
+    sSplitResultsPending = 0;
     sPlayerDone[0] = 0;
     sPlayerDone[1] = 0;
     sSkyBelowLoaded = 0;
@@ -484,14 +616,25 @@ RECOMP_PATCH s32 gameUpdateStateTestSetup(Unk80362690* arg0) {
     hud_8031DAA8(0, 0.0f);
     proxAnimDispatchInit();
     taskInitTest(temp_s0->cls, temp_s0->veh, temp_s0->test, &arg0->map, &arg0->terraId, &arg0->envId);
-    levelLoad(arg0->map, temp_s0->pilot, temp_s0->veh, TRUE);
+
+    wantSplit = pw64_split_enabled() && !arg0->unkA4 && (arg0->unkA2 == 0) && isSplitSupportedVehicle(temp_s0->veh);
+    if (wantSplit) {
+        splitEnsurePilots(temp_s0->pilot);
+        temp_s0->pilot = sSplitPilot[0];
+        levelLoad(arg0->map, (u8)sSplitPilot[0], temp_s0->veh, TRUE);
+        if (sSplitPilot[1] != sSplitPilot[0]) {
+            levelComputeAppend((u8)sSplitPilot[1], temp_s0->veh);
+        }
+        splitResetStats(temp_s0->veh, temp_s0->cls, temp_s0->test);
+    } else {
+        levelLoad(arg0->map, temp_s0->pilot, temp_s0->veh, TRUE);
+    }
+
     uvChanTerra(temp_s0->unk70->unk22C, arg0->terraId);
     uvEnvFunc(arg0->envId, 0, env_802E0CF0);
     arg0->unkA0 = 1;
     taskLoad();
     windObjLoad();
-
-    wantSplit = pw64_split_enabled() && !arg0->unkA4 && (arg0->unkA2 == 0) && isSplitSupportedVehicle(temp_s0->veh);
 
     if (wantSplit) {
         Mtx4F p2Start;
@@ -508,6 +651,7 @@ RECOMP_PATCH s32 gameUpdateStateTestSetup(Unk80362690* arg0) {
         for (p = 0; p < 2; p++) {
             pw64_player_switch(p);
             temp_s0 = &arg0->unkC[0];
+            temp_s0->pilot = sSplitPilot[p];
             if (p == 0) {
                 temp_s0->vehicleData = D_80362748[0];
                 temp_s0->unk70 = &D_80362E88[0];
@@ -1248,6 +1392,27 @@ static void splitRenderDivider(void) {
     gDPSetCycleType(gGfxDisplayListHead++, G_CYC_2CYCLE);
 }
 
+static void splitRecordPlayerFinish(s32 p, Unk80362690_Unk0* sp6C) {
+    if (sSplitStats[p].finished) {
+        return;
+    }
+    sSplitStats[p].finished = 1;
+    sSplitStats[p].flightTime = D_8034F850;
+    if (sp6C->unk7A != 0 || sp6C->unkA == 4) {
+        sSplitStats[p].status = SPLIT_STATUS_CRASHED;
+    } else if (sp6C->unkA == 3) {
+        sSplitStats[p].status = SPLIT_STATUS_WATER;
+    } else if (sp6C->unk74 != NULL && sp6C->unk74->unk3C != 0) {
+        sSplitStats[p].status = SPLIT_STATUS_CRASHED;
+    } else if (sp6C->unk74 != NULL && sp6C->unk74->landedDist < 9000.0f) {
+        sSplitStats[p].status = SPLIT_STATUS_LANDED_OK;
+    } else if (sp6C->unkA == 5 || sp6C->unk79 != 0) {
+        sSplitStats[p].status = SPLIT_STATUS_LANDED_OK;
+    } else {
+        sSplitStats[p].status = SPLIT_STATUS_LANDED_OUT;
+    }
+}
+
 static s32 splitVehicleUpdate(Unk80362690* arg0) {
     Unk80362690_Unk0* sp6C;
     u8 sp6B;
@@ -1270,12 +1435,19 @@ static s32 splitVehicleUpdate(Unk80362690* arg0) {
     func_802F89A0(D_80362E88);
     windObjFrameUpdate();
 
-    // Per-player vehicle physics, status & shadow
+    // Per-player vehicle physics, status, balloon/target attribution & shadow
     for (p = 0; p < 2; p++) {
         pw64_player_switch(p);
         sp6C = &arg0->unkC[0];
 
         if (!sPlayerDone[p]) {
+            u8 bCnt0 = ballsGetCount();
+            s16 bPts0 = ballsGetPoints();
+            u8 tCnt0 = targets_803448F4();
+            s16 tPts0 = targets_80344948();
+            u8 bCnt1, tCnt1;
+            s16 bPts1, tPts1;
+
             sp6B = 1;
             switch (sp6C->veh) {
             case VEHICLE_HANG_GLIDER:
@@ -1355,8 +1527,26 @@ static s32 splitVehicleUpdate(Unk80362690* arg0) {
                 break;
             }
 
+            bCnt1 = ballsGetCount();
+            bPts1 = ballsGetPoints();
+            tCnt1 = targets_803448F4();
+            tPts1 = targets_80344948();
+            if (bCnt1 > bCnt0) {
+                sSplitStats[p].ballsPopped += (u8)(bCnt1 - bCnt0);
+            }
+            if (bPts1 > bPts0) {
+                sSplitStats[p].ballPts += (s16)(bPts1 - bPts0);
+            }
+            if (tCnt1 > tCnt0) {
+                sSplitStats[p].targetsHit += (u8)(tCnt1 - tCnt0);
+            }
+            if (tPts1 > tPts0) {
+                sSplitStats[p].targetPts += (s16)(tPts1 - tPts0);
+            }
+
             if (sp6C->unkA == 5) {
                 sPlayerDone[p] = 1;
+                splitRecordPlayerFinish(p, sp6C);
             }
             switch (sp6C->unk7C) {
             case 1:
@@ -1379,10 +1569,12 @@ static s32 splitVehicleUpdate(Unk80362690* arg0) {
             case 4:
                 if ((D_8034F850 - sp6C->unk80) >= 4.5f) {
                     sPlayerDone[p] = 1;
+                    splitRecordPlayerFinish(p, sp6C);
                 }
                 break;
             case 5:
                 sPlayerDone[p] = 1;
+                splitRecordPlayerFinish(p, sp6C);
                 break;
             }
         }
@@ -1391,10 +1583,86 @@ static s32 splitVehicleUpdate(Unk80362690* arg0) {
 
     splitUpdatePlayersAndCollision(arg0);
     uvEventPost(0x16, 0);
-    if (taskFrameUpdate(&arg0->unkC[0].unk2C, arg0->unkC[0].unk20) == 1) {
-        sPlayerDone[0] = 1;
-        sPlayerDone[1] = 1;
+
+    // P1 task & ring/hoverpad check (world ticks once with live dt)
+    {
+        f32 dummyRng = 0.0f;
+        u8 rCnt0 = ringsGetCleared();
+        s16 rPts0 = ringsGetPoints(&dummyRng);
+        s16 hPts0 = hoverPadGetPoints();
+        s32 p1Goal = taskFrameUpdate(&arg0->unkC[0].unk2C, arg0->unkC[0].unk20);
+        u8 rCnt1 = ringsGetCleared();
+        s16 rPts1 = ringsGetPoints(&dummyRng);
+        s16 hPts1 = hoverPadGetPoints();
+
+        if (rCnt1 > rCnt0) {
+            sSplitStats[0].ringsCleared += (u8)(rCnt1 - rCnt0);
+        }
+        if (rPts1 > rPts0) {
+            sSplitStats[0].ringPts += (s16)(rPts1 - rPts0);
+        }
+        if (hPts1 > hPts0) {
+            sSplitStats[0].hoverPts += (s16)(hPts1 - hPts0);
+        }
+        if (p1Goal == 1) {
+            sPlayerDone[0] = 1;
+            sPlayerDone[1] = 1;
+            splitRecordPlayerFinish(0, &arg0->unkC[0]);
+        }
     }
+
+    // P2 spatial ring / pad / hoverpad / bonus / jumble-hopper check (dt = 0 so timers/rotations don't double-tick)
+    if (!sPlayerDone[1]) {
+        f32 savedDt = D_8034F854;
+        f32 dummyRng = 0.0f;
+        u8 rCnt0, rCnt1;
+        s16 rPts0, rPts1, hPts0, hPts1;
+        s32 p2Goal = 0;
+        u8 veh2;
+
+        pw64_player_switch(1);
+        sp6C = &arg0->unkC[0];
+        veh2 = sp6C->veh;
+        D_8034F854 = 0.0f;
+
+        rCnt0 = ringsGetCleared();
+        rPts0 = ringsGetPoints(&dummyRng);
+        hPts0 = hoverPadGetPoints();
+
+        padsFrameUpdate(&sp6C->unk2C);
+        hoverPadFrameUpdate(&sp6C->unk2C);
+        if ((veh2 != VEHICLE_CANNONBALL) && (veh2 != VEHICLE_SKY_DIVING)) {
+            bonusFrameUpdate(&sp6C->unk2C);
+        }
+        if (rings_803243D8(&sp6C->unk2C) == 1) {
+            p2Goal = 1;
+        }
+        if ((veh2 == VEHICLE_JUMBLE_HOPPER) && (func_802FB308((JumbleHopperData*)sp6C->vehicleData) == 1)) {
+            p2Goal = 1;
+        }
+
+        rCnt1 = ringsGetCleared();
+        rPts1 = ringsGetPoints(&dummyRng);
+        hPts1 = hoverPadGetPoints();
+        D_8034F854 = savedDt;
+
+        if (rCnt1 > rCnt0) {
+            sSplitStats[1].ringsCleared += (u8)(rCnt1 - rCnt0);
+        }
+        if (rPts1 > rPts0) {
+            sSplitStats[1].ringPts += (s16)(rPts1 - rPts0);
+        }
+        if (hPts1 > hPts0) {
+            sSplitStats[1].hoverPts += (s16)(hPts1 - hPts0);
+        }
+        if (p2Goal == 1) {
+            sPlayerDone[0] = 1;
+            sPlayerDone[1] = 1;
+            splitRecordPlayerFinish(1, sp6C);
+        }
+        pw64_player_switch(0);
+    }
+
     if (sPlayerDone[0] && sPlayerDone[1]) {
         gameState = GAME_STATE_RESULTS;
     }
@@ -1514,11 +1782,25 @@ static s32 splitVehicleUpdate(Unk80362690* arg0) {
     if ((sp60 > 0.0f) && (sp60 < D_8034F850)) {
         gameState = GAME_STATE_RESULTS;
         arg0->unkA1 = 1;
+        for (p = 0; p < 2; p++) {
+            if (!sSplitStats[p].finished) {
+                sSplitStats[p].finished = 1;
+                sSplitStats[p].flightTime = D_8034F850;
+                sSplitStats[p].status = SPLIT_STATUS_TIMEOUT;
+            }
+        }
     }
 
     if (gameState == GAME_STATE_RESULTS) {
-        // Restore P1 full-screen viewport for the Results tally screen
+        // Restore P1 full-screen viewport for the 2P Results scoreboard
+        for (p = 0; p < 2; p++) {
+            if (!sSplitStats[p].finished) {
+                pw64_player_switch(p);
+                splitRecordPlayerFinish(p, &arg0->unkC[0]);
+            }
+        }
         pw64_player_switch(0);
+        sSplitResultsPending = 1;
         uvChan_80204A8C(1, 0);
         restoreFullViewport(arg0->unkC[0].unk70);
     }
@@ -2188,7 +2470,7 @@ static void splitCannonPlaceP2(CannonballData* cb, Camera* cam) {
     camera_802D4ECC(cam, &cb->unk14);
 }
 
-static void splitCannonScorePlayer(Unk80362690_Unk0* slot, CannonballData* cb) {
+static void splitCannonScorePlayer(s32 p, Unk80362690_Unk0* slot, CannonballData* cb) {
     Unk80364210* res;
     u8 hit = (cb->unkD5 == 2) ? 1 : 0;
     s32 points;
@@ -2207,6 +2489,22 @@ static void splitCannonScorePlayer(Unk80362690_Unk0* slot, CannonballData* cb) {
             slot->unk74->unk40[slot->cls].unk0[slot->test][slot->veh].unk4 = 0;
         }
         points = 0;
+    }
+
+    if (p >= 0 && p < 2 && cb->unkC < 4) {
+        s32 i;
+        s32 sum = 0;
+        if (points > sSplitStats[p].cannonPts[cb->unkC]) {
+            sSplitStats[p].cannonPts[cb->unkC] = (s16)points;
+        }
+        for (i = 0; i < 4; i++) {
+            sum += sSplitStats[p].cannonPts[i];
+        }
+        sSplitStats[p].cannonTotal = (s16)sum;
+        sSplitStats[p].totalScore = (s16)(sum > 100 ? 100 : sum);
+        if (hit) {
+            sSplitStats[p].targetsHit++;
+        }
     }
 
     if (!hit) {
@@ -2232,6 +2530,7 @@ RECOMP_PATCH s32 cannonLoad802D77D8(Unk80362690* arg0, CannonballData* cbData) {
     temp_s1 = &arg0->unkC[arg0->unk9C];
     gSplitActive = 0;
     gSplitRenderPlayer = -1;
+    sSplitResultsPending = 0;
     sPlayerDone[0] = 0;
     sPlayerDone[1] = 0;
     sCannonLandTimer = 0.0f;
@@ -2252,7 +2551,20 @@ RECOMP_PATCH s32 cannonLoad802D77D8(Unk80362690* arg0, CannonballData* cbData) {
     temp_s1->test = 0;
     proxAnimDispatchInit();
     taskInitTest(temp_s1->cls, temp_s1->veh, temp_s1->test, &arg0->map, &arg0->terraId, &arg0->envId);
-    levelLoad(arg0->map, temp_s1->pilot, temp_s1->veh, 1);
+
+    wantSplit = pw64_split_enabled() && !arg0->unkA4 && (arg0->unkA2 == 0);
+    if (wantSplit) {
+        splitEnsurePilots(temp_s1->pilot);
+        temp_s1->pilot = sSplitPilot[0];
+        levelLoad(arg0->map, (u8)sSplitPilot[0], temp_s1->veh, 1);
+        if (sSplitPilot[1] != sSplitPilot[0]) {
+            levelComputeAppend((u8)sSplitPilot[1], temp_s1->veh);
+        }
+        splitResetStats(temp_s1->veh, temp_s1->cls, temp_s1->test);
+    } else {
+        levelLoad(arg0->map, temp_s1->pilot, temp_s1->veh, 1);
+    }
+
     hudInit();
     hud_8031A2CC();
     taskLoad();
@@ -2260,7 +2572,6 @@ RECOMP_PATCH s32 cannonLoad802D77D8(Unk80362690* arg0, CannonballData* cbData) {
     uvChanTerra(temp_s1->unk70->unk22C, arg0->terraId);
     uvEnvFunc(arg0->envId, 0, env_802E0CF0);
 
-    wantSplit = pw64_split_enabled() && !arg0->unkA4 && (arg0->unkA2 == 0);
     if (wantSplit) {
         s32 p;
 
@@ -2270,6 +2581,7 @@ RECOMP_PATCH s32 cannonLoad802D77D8(Unk80362690* arg0, CannonballData* cbData) {
 
             pw64_player_switch(p);
             temp_s1 = &arg0->unkC[0];
+            temp_s1->pilot = sSplitPilot[p];
             if (p == 0) {
                 temp_s1->vehicleData = D_80362748[0];
                 temp_s1->unk70 = &D_80362E88[0];
@@ -2398,7 +2710,7 @@ RECOMP_PATCH s32 cannonFrame802D7B7C(Unk80362690* arg0) {
                               temp_s1->unk4, temp_s1->unk8, 0, temp_s1->unk11C, 1);
                 if (temp_s1->unkD4 == 2) {
                     sPlayerDone[p] = 1;
-                    splitCannonScorePlayer(temp_s0, temp_s1);
+                    splitCannonScorePlayer(p, temp_s0, temp_s1);
                 }
             } else {
                 cannonPilotLand(temp_s1);
@@ -2503,6 +2815,11 @@ RECOMP_PATCH s32 cannonFrame802D7B7C(Unk80362690* arg0) {
                     restoreFullViewport(arg0->unkC[0].unk70);
                     gSplitActive = 0;
                     gSplitRenderPlayer = -1;
+                    sSplitResultsPending = 1;
+                    sSplitStats[0].flightTime = D_8034F850;
+                    sSplitStats[1].flightTime = D_8034F850;
+                    sSplitStats[0].status = SPLIT_STATUS_LANDED_OK;
+                    sSplitStats[1].status = SPLIT_STATUS_LANDED_OK;
                     arg0->unkC[0].test = 0;
                     cannonEndAllTgts(cb0);
                     hudText_8031D8E0(-1, 0.0f, 0.0f);
@@ -2527,7 +2844,10 @@ RECOMP_PATCH s32 cannonFrame802D7B7C(Unk80362690* arg0) {
                     temp_s0 = &arg0->unkC[0];
                     temp_s0->test = (u8)nextTgt;
                     taskInitTest(temp_s0->cls, temp_s0->veh, temp_s0->test, &arg0->map, &arg0->terraId, &arg0->envId);
-                    levelLoad(arg0->map, temp_s0->pilot, temp_s0->veh, 1);
+                    levelLoad(arg0->map, (u8)sSplitPilot[0], temp_s0->veh, 1);
+                    if (sSplitPilot[1] != sSplitPilot[0]) {
+                        levelComputeAppend((u8)sSplitPilot[1], temp_s0->veh);
+                    }
                     taskLoad();
                     windObjLoad();
                     uvEnvFunc(arg0->envId, 0, env_802E0CF0);
@@ -2537,6 +2857,7 @@ RECOMP_PATCH s32 cannonFrame802D7B7C(Unk80362690* arg0) {
 
                         pw64_player_switch(p);
                         temp_s0 = &arg0->unkC[0];
+                        temp_s0->pilot = sSplitPilot[p];
                         temp_s0->test = (u8)nextTgt;
                         cb = (CannonballData*)temp_s0->vehicleData;
                         D_803676FC = cb;
@@ -3078,4 +3399,713 @@ RECOMP_PATCH void hudDrawCannonball(HUDState* arg0) {
             hudDrawSpeed(27, 37, (s32)arg0->speed, 0);
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+//  11. Phase 4: Shared 2P UI helpers, Separate 2P Pilot Select & 2P Results
+// ---------------------------------------------------------------------------
+static void splitDrawBoxFill(s32 x0, s32 y0, s32 x1, s32 y1, u8 r, u8 g, u8 b, u8 a) {
+    // Guaranteed CCW front-facing quad in Y-up 320x240 screen space
+    uvVtxBeginPoly();
+    uvVtx((s16)x0, (s16)y0, 0, 0, 0, r, g, b, a);
+    uvVtx((s16)x1, (s16)y0, 0, 0, 0, r, g, b, a);
+    uvVtx((s16)x1, (s16)y1, 0, 0, 0, r, g, b, a);
+    uvVtx((s16)x0, (s16)y1, 0, 0, 0, r, g, b, a);
+    uvVtxEndPoly();
+}
+
+static void splitDrawBoxBorder(s32 x0, s32 y0, s32 x1, s32 y1, s32 t, u8 r, u8 g, u8 b, u8 a) {
+    splitDrawBoxFill(x0, y0, x1, y0 + t, r, g, b, a);
+    splitDrawBoxFill(x0, y1 - t, x1, y1, r, g, b, a);
+    splitDrawBoxFill(x0, y0, x0 + t, y1, r, g, b, a);
+    splitDrawBoxFill(x1 - t, y0, x1, y1, r, g, b, a);
+}
+
+static s32 splitEncodeBold(const char* src, s16* dst, s32 maxChars) {
+    s32 n = 0;
+    while (*src != '\0' && n < maxChars) {
+        char c = *src++;
+        if (c >= '0' && c <= '9') {
+            dst[n++] = (s16)EU_BOLD_D(c);
+        } else if (c >= 'A' && c <= 'Z') {
+            dst[n++] = (s16)EU_BOLD_U(c);
+        } else if (c >= 'a' && c <= 'z') {
+            dst[n++] = (s16)EU_BOLD_L(c);
+        } else if (c == '.') {
+            dst[n++] = 0x0049;
+        } else if (c == '\'') {
+            dst[n++] = 0x004D;
+        } else if (c == '!') {
+            dst[n++] = 0x00BB;
+        } else {
+            dst[n++] = (s16)EU_SPACE;
+        }
+    }
+    dst[n] = 0x0FFE;
+    dst[n + 1] = -1;
+    return n;
+}
+
+static void splitPrintBoldCentered(s32 cx, s32 y, const char* ascii, u8 r, u8 g, u8 b, u8 a) {
+    s16 buf[48];
+    s32 w;
+    splitEncodeBold(ascii, buf, 44);
+    uvFontSet(6);
+    uvFontScale(1.0, 1.0);
+    uvFontColor(r, g, b, a);
+    w = uvFontStr16Width(buf);
+    uvFontPrintStr16(cx - (w / 2), y, buf, 44, 0xFFE);
+}
+
+static const char* splitPilotName(u16 pilot) {
+    switch (pilot) {
+    case PILOT_LARK:  return "LARK";
+    case PILOT_GOOSE: return "GOOSE";
+    case PILOT_HAWK:  return "HAWK";
+    case PILOT_KIWI:  return "KIWI";
+    case PILOT_IBIS:  return "IBIS";
+    case PILOT_ROBIN: return "ROBIN";
+    default:          return "PILOT";
+    }
+}
+
+static const char* splitVehicleName(u8 veh) {
+    switch (veh) {
+    case VEHICLE_HANG_GLIDER:   return "HANG GLIDER";
+    case VEHICLE_ROCKET_BELT:   return "ROCKET BELT";
+    case VEHICLE_GYROCOPTER:    return "GYROCOPTER";
+    case VEHICLE_CANNONBALL:    return "CANNONBALL";
+    case VEHICLE_SKY_DIVING:    return "SKY DIVING";
+    case VEHICLE_JUMBLE_HOPPER: return "JUMBLE HOPPER";
+    case VEHICLE_BIRDMAN:       return "BIRDMAN";
+    default:                    return "FLIGHT TEST";
+    }
+}
+
+static const char* splitStatusName(u8 status) {
+    switch (status) {
+    case SPLIT_STATUS_LANDED_OK:  return "LANDED OK";
+    case SPLIT_STATUS_LANDED_OUT: return "OUT OF PAD";
+    case SPLIT_STATUS_CRASHED:    return "CRASHED";
+    case SPLIT_STATUS_WATER:      return "WATER";
+    case SPLIT_STATUS_TIMEOUT:    return "TIME UP";
+    default:                      return "FINISHED";
+    }
+}
+
+// ---------------------------------------------------------------------------
+//  11a. Separate 2P Pilot Selection (P1 -> P2 sequential in native 3D screen)
+// ---------------------------------------------------------------------------
+RECOMP_PATCH void func_802DE5B0(Camera* camera, Unk80367868* arg1) {
+    s16* str16;
+    f32 rF, gF, bF;
+    f32 frameTime;
+
+    uvChan_80204B34(camera->unk22C, &camera->unk108);
+    uvChan_80204FC4(camera->unk22C);
+
+    splitSetHudScissor(-1);
+
+    frameTime = uvGfxGetFrameTime();
+    D_8034EF74 += D_8034EF78 * frameTime;
+    if (D_8034EF74 > 1.0f) {
+        D_8034EF74 = 1.0f;
+        D_8034EF78 = -D_8034EF78;
+    } else if (D_8034EF74 < 0.0f) {
+        D_8034EF74 = 0.0f;
+        D_8034EF78 = -D_8034EF78;
+    }
+
+    if (sSplitPilotPickStep >= 0) {
+        u8 br = (sSplitPilotPickStep == 0) ? 0xFF : 0x00;
+        u8 bg = (sSplitPilotPickStep == 0) ? 0x38 : 0xFF;
+        u8 bb = 0xFF;
+
+        func_80314154();
+        uvGfxSetFlags(GFX_STATE_XLU);
+        uvGfxClearFlags(GFX_STATE_AA | GFX_STATE_ZBUFFER);
+        uvGfxBindTexture(GFX_STATE_TEXTURE_NONE);
+        splitDrawBoxFill(56, 207, 264, 232, 0x08, 0x0C, 0x1A, 0xD0);
+        splitDrawBoxBorder(56, 207, 264, 232, 2, br, bg, bb, 0xFF);
+        if (sSplitPilotPickStep == 1) {
+            splitDrawBoxFill(172, 182, 306, 203, 0x16, 0x08, 0x1C, 0xD0);
+            splitDrawBoxBorder(172, 182, 306, 203, 1, 0xFF, 0x38, 0xFF, 0xFF);
+        }
+        func_803141E4();
+
+        if (sSplitPilotPickStep == 0) {
+            splitPrintBoldCentered(160, 209, "PLAYER 1 SELECT", 0xFF, 0x55, 0xFF, 0xFF);
+        } else {
+            char p1Tag[32];
+            splitPrintBoldCentered(160, 209, "PLAYER 2 SELECT", 0x00, 0xFF, 0xFF, 0xFF);
+            uvSprintf(p1Tag, "P1 %s", splitPilotName(sSplitPilot[0]));
+            splitPrintBoldCentered(239, 183, p1Tag, 0xFF, 0x66, 0xFF, 0xFF);
+        }
+    } else {
+        uvFontSet(6);
+        uvFontScale(1.0, 1.0);
+        fileMenuColorLerp(D_8034EF74, 214.0f, 44.0f, 145.0f, 183.0f, 255.0f, 0.0f, &rF, &gF, &bF);
+        uvFontColor((u8)(s32)rF, (u8)(s32)gF, (u8)(s32)bF, 0xFF);
+        str16 = textGetDataByIdx(EU_TEXT_PILOT_SEL);
+        if (str16 != NULL) {
+            s32 w = uvFontStr16Width(str16);
+            uvFontPrintStr16((s16)(160 - (w / 2)), 206, str16, 0x14, 0xFFE);
+        }
+    }
+
+    // Native highlighted pilot name at bottom-right
+    str16 = textGetDataByIdx(arg1->unk4[D_8034EDC0].textId);
+    uvFontSet(6);
+    uvFontColor(0xFF, 0xFF, 0xFF, 0xFF);
+    uvFontScale(1.0, 1.0);
+    if (str16 != NULL) {
+        s32 w = uvFontStr16Width(str16);
+        uvFontPrintStr16(((0x1A9 - w) / 2) + 8, 30, str16, 0x14, 0xFFE);
+    }
+    uvFontGenDlist();
+}
+
+RECOMP_PATCH s32 gameUpdateStatePilotSelect(Unk80362690* arg0) {
+    Unk80362690_Unk0* sp1C;
+    s32 pilot;
+
+    sp1C = &arg0->unkC[arg0->unk9C];
+    if (gCurrentMusicId != 2) {
+        sndSetMusic(2);
+        sndSetMusicState(MUS_STATE_PLAY_SEQ);
+        func_8033FCD0(0xFF);
+    }
+    hudText_8031D8E0(-1, 0.0f, 0.0f);
+    hudWarningText(-1, 0.0f, 0.0f);
+    uvEventPost(9, 0);
+
+    // Exact EU pilot table & text IDs (verified from eu/RecompiledFuncs/funcs_7.c)
+    D_80367868.unk4[0].pilot = PILOT_LARK;
+    D_80367868.unk4[0].modelId = MODEL_PILOT_LARK;
+    D_80367868.unk4[0].textId = EU_TEXT_LARK;
+
+    D_80367868.unk4[1].pilot = PILOT_KIWI;
+    D_80367868.unk4[1].modelId = MODEL_PILOT_KIWI;
+    D_80367868.unk4[1].textId = EU_TEXT_KIWI;
+
+    D_80367868.unk4[2].pilot = PILOT_GOOSE;
+    D_80367868.unk4[2].modelId = MODEL_PILOT_GOOSE;
+    D_80367868.unk4[2].textId = EU_TEXT_GOOSE;
+
+    D_80367868.unk4[3].pilot = PILOT_IBIS;
+    D_80367868.unk4[3].modelId = MODEL_PILOT_IBIS;
+    D_80367868.unk4[3].textId = EU_TEXT_IBIS;
+
+    D_80367868.unk4[4].pilot = PILOT_HAWK;
+    D_80367868.unk4[4].modelId = MODEL_PILOT_HAWK;
+    D_80367868.unk4[4].textId = EU_TEXT_HAWK;
+
+    D_80367868.unk4[5].pilot = PILOT_ROBIN;
+    D_80367868.unk4[5].modelId = MODEL_PILOT_ROBIN;
+    D_80367868.unk4[5].textId = EU_TEXT_ROBIN;
+
+    D_80367868.unk0 = 6;
+
+    if (pw64_split_enabled()) {
+        s32 step = 0;
+        while (step < 2) {
+            sSplitPilotPickStep = step;
+            pilot = func_802DD200(sp1C->unk70, &D_80367868);
+            if (pilot == -1) {
+                if (step == 0) {
+                    sSplitPilotPickStep = -1;
+                    func_8032D51C(0);
+                    return GAME_STATE_VEHICLE_CLASS_SELECT;
+                }
+                // Back from P2 pick -> return to P1 pick
+                step = 0;
+            } else {
+                sSplitPilot[step] = (u16)pilot;
+                step++;
+            }
+        }
+        sSplitPilotPickStep = -1;
+        sSplitPilotInitialized = 1;
+        sp1C->pilot = sSplitPilot[0];
+        func_8032D51C(0);
+        return GAME_STATE_TEST_OVERVIEW;
+    }
+
+    // Original 1P pilot select
+    sSplitPilotPickStep = -1;
+    pilot = func_802DD200(sp1C->unk70, &D_80367868);
+    func_8032D51C(0);
+    if (pilot == -1) {
+        return GAME_STATE_VEHICLE_CLASS_SELECT;
+    }
+    sp1C->pilot = (u16)pilot;
+    return GAME_STATE_TEST_OVERVIEW;
+}
+
+// ---------------------------------------------------------------------------
+//  11b. Phase 4: Authentic Per-Player 2P Score Finalization & Results Screen
+// ---------------------------------------------------------------------------
+static void splitFinalizeScores(Unk80362690* arg0, s32 isCannonball) {
+    s32 p;
+
+    if (isCannonball) {
+        for (p = 0; p < 2; p++) {
+            s32 i;
+            s32 sum = 0;
+            for (i = 0; i < 4; i++) {
+                sum += sSplitStats[p].cannonPts[i];
+            }
+            sSplitStats[p].cannonTotal = (s16)sum;
+            if (sum < 0) {
+                sum = 0;
+            }
+            if (sum > 100) {
+                sum = 100;
+            }
+            sSplitStats[p].totalScore = (s16)sum;
+        }
+        return;
+    }
+
+    for (p = 0; p < 2; p++) {
+        Unk80362690_Unk0* slot;
+        Unk80364210_Unk0_Unk0* res;
+        s32 total;
+        s32 penalty;
+
+        pw64_player_switch(p);
+        slot = &arg0->unkC[0];
+        if (slot->unk74 == NULL) {
+            continue;
+        }
+
+        // Run native PW64 landing/time/altitude/penalty evaluator on this player's own Unk80364210
+        slot->unk78 = (u8)func_8032B560(slot->unk74, slot->cls, slot->test, slot->veh);
+        res = &slot->unk74->unk40[slot->cls].unk0[slot->test][slot->veh];
+
+        sSplitStats[p].impactPts = res->unk6;
+        sSplitStats[p].accuracyPts = res->unk4;
+        sSplitStats[p].timePts = res->unkC;
+        sSplitStats[p].altPts = res->unkA;
+        sSplitStats[p].skyPts = (slot->veh == VEHICLE_SKY_DIVING) ? res->unk1A : 0;
+
+        // Crash / Water zeroes landing bonuses cleanly
+        if (sSplitStats[p].status == SPLIT_STATUS_CRASHED || sSplitStats[p].status == SPLIT_STATUS_WATER) {
+            sSplitStats[p].impactPts = 0;
+            sSplitStats[p].accuracyPts = 0;
+        }
+
+        penalty = (slot->unk74->unk38 != 0) ? slot->unk74->unk38 : res->unk18;
+        sSplitStats[p].penaltyPts = (s16)penalty;
+
+        total = sSplitStats[p].impactPts +
+                sSplitStats[p].accuracyPts +
+                sSplitStats[p].timePts +
+                sSplitStats[p].altPts +
+                sSplitStats[p].ringPts +
+                sSplitStats[p].ballPts +
+                sSplitStats[p].targetPts +
+                sSplitStats[p].hoverPts +
+                sSplitStats[p].skyPts +
+                sSplitStats[p].penaltyPts;
+
+        if (total < 0) {
+            total = 0;
+        }
+        if (total > 100) {
+            total = 100;
+        }
+        sSplitStats[p].totalScore = (s16)total;
+    }
+
+    pw64_player_switch(0);
+}
+
+static void splitDrawPlayerCard(s32 x0, s32 x1, s32 player, s32 isCannonball) {
+    SplitPlayerStats* st = &sSplitStats[player];
+    s32 cx = (x0 + x1) / 2;
+    u8 acR = (player == 0) ? 0xFF : 0x00;
+    u8 acG = (player == 0) ? 0x38 : 0xFF;
+    u8 acB = 0xFF;
+    char line[48];
+    s32 objPts;
+    s32 landPts;
+    s32 secTotal;
+    s32 mins;
+    s32 secs;
+
+    // Card background & colored accent header
+    func_80314154();
+    uvGfxSetFlags(GFX_STATE_XLU);
+    uvGfxClearFlags(GFX_STATE_AA | GFX_STATE_ZBUFFER);
+    uvGfxBindTexture(GFX_STATE_TEXTURE_NONE);
+    splitDrawBoxFill(x0, 74, x1, 200, 0x0B, 0x10, 0x20, 0xD8);
+    splitDrawBoxFill(x0, 178, x1, 200, acR / 4, acG / 4, acB / 4, 0xE6);
+    splitDrawBoxBorder(x0, 74, x1, 200, 2, acR, acG, acB, 0xFF);
+    // Score separator line
+    splitDrawBoxFill(x0 + 8, 100, x1 - 8, 102, acR, acG, acB, 0xAA);
+    func_803141E4();
+
+    // Header: PLAYER 1 / PLAYER 2
+    splitPrintBoldCentered(cx, 179, (player == 0) ? "PLAYER 1" : "PLAYER 2", acR, acG, acB, 0xFF);
+
+    // Pilot Name
+    splitPrintBoldCentered(cx, 159, splitPilotName(st->pilot), 0xFF, 0xFF, 0xFF, 0xFF);
+
+    // Breakdown rows (100% native Font 6 @ 1.0 scale)
+    if (isCannonball) {
+        uvSprintf(line, "T1 %02d  T2 %02d", st->cannonPts[0], st->cannonPts[1]);
+        splitPrintBoldCentered(cx, 141, line, 0xDC, 0xE4, 0xF0, 0xFF);
+        uvSprintf(line, "T3 %02d  T4 %02d", st->cannonPts[2], st->cannonPts[3]);
+        splitPrintBoldCentered(cx, 124, line, 0xDC, 0xE4, 0xF0, 0xFF);
+        uvSprintf(line, "Hits %d", (s32)st->targetsHit);
+        splitPrintBoldCentered(cx, 107, line, 0xFF, 0xE0, 0x70, 0xFF);
+    } else {
+        objPts = st->ringPts + st->ballPts + st->targetPts + st->hoverPts + st->skyPts;
+        landPts = st->impactPts + st->accuracyPts;
+        secTotal = (s32)(st->flightTime + 0.5f);
+        if (secTotal < 0) {
+            secTotal = 0;
+        }
+        mins = secTotal / 60;
+        secs = secTotal % 60;
+
+        uvSprintf(line, "Obj %d  Land %d", objPts, landPts);
+        splitPrintBoldCentered(cx, 141, line, 0xDC, 0xE8, 0xFF, 0xFF);
+
+        uvSprintf(line, "Time %dm %02ds", mins, secs);
+        splitPrintBoldCentered(cx, 124, line, 0xB8, 0xD0, 0xE8, 0xFF);
+
+        if (st->status == SPLIT_STATUS_CRASHED || st->status == SPLIT_STATUS_WATER) {
+            splitPrintBoldCentered(cx, 107, splitStatusName(st->status), 0xFF, 0x55, 0x55, 0xFF);
+        } else {
+            splitPrintBoldCentered(cx, 107, splitStatusName(st->status), 0x70, 0xFF, 0x90, 0xFF);
+        }
+    }
+
+    // Total Score (big bold gold)
+    uvSprintf(line, "%d PTS", (s32)st->totalScore);
+    splitPrintBoldCentered(cx, 79, line, 0xFF, 0xE6, 0x40, 0xFF);
+}
+
+static s32 splitRun2PResultsScreen(Unk80362690* arg0, s32 isCannonball) {
+    Unk80362690_Unk0* temp_s0 = &arg0->unkC[0];
+    s32 menuSel = 0; // 0 = Retry, 1 = Tests, 2 = Pilots
+    s32 stickLock = 0;
+    f32 elapsed = 0.0f;
+    s32 chosenState = 0;
+    const char* menuLabels[3] = { "Retry", "Tests", "Pilots" };
+    s32 menuCx[3] = { 58, 160, 262 };
+
+    splitFinalizeScores(arg0, isCannonball);
+
+    hudText_8031D8E0(-1, 0.0f, 0.0f);
+    hudWarningText(-1, 0.0f, 0.0f);
+    hudGetState()->renderFlags = 0;
+    hud_8031DAA8(0, 0.0f);
+
+    if (gCurrentMusicId != BGM_RESULTS) {
+        uvEventPost(0x12, 0);
+        sndSetMusic(BGM_RESULTS);
+        sndSetMusicState(MUS_STATE_PLAY_SEQ);
+        func_8033FCD0(0xFF);
+    }
+
+    pw64_debug(0x2B40, sSplitStats[0].totalScore, sSplitStats[1].totalScore, (s32)temp_s0->veh);
+
+    while (chosenState == 0) {
+        f32 stickX;
+        f32 stickY;
+        s32 btnPress;
+        s32 i;
+
+        demo_80323020();
+        func_80313D74();
+        elapsed += D_8034F854;
+
+        // Accept menu navigation from EITHER P1 or P2 after a brief 0.45s grace delay
+        if (elapsed >= 0.45f) {
+            stickX = gControllerInfo[0].stickAxes[0];
+            if (stickX > -0.25f && stickX < 0.25f) {
+                stickX = gControllerInfo[1].stickAxes[0];
+            }
+            stickY = gControllerInfo[0].stickAxes[1];
+            if (stickY > -0.25f && stickY < 0.25f) {
+                stickY = gControllerInfo[1].stickAxes[1];
+            }
+
+            if ((stickX > 0.55f || stickY < -0.55f) && !stickLock) {
+                menuSel = (menuSel + 1) % 3;
+                stickLock = 1;
+                sndPlaySfx(SFX_UI_MOVE_CHIME);
+            } else if ((stickX < -0.55f || stickY > 0.55f) && !stickLock) {
+                menuSel = (menuSel + 2) % 3;
+                stickLock = 1;
+                sndPlaySfx(SFX_UI_MOVE_CHIME);
+            } else if (stickX > -0.35f && stickX < 0.35f && stickY > -0.35f && stickY < 0.35f) {
+                stickLock = 0;
+            }
+
+            btnPress = ((gControllerInfo[0].button & ~gControllerInfo[0].prevButton) |
+                        (gControllerInfo[1].button & ~gControllerInfo[1].prevButton));
+
+            if (btnPress & R_JPAD) {
+                menuSel = (menuSel + 1) % 3;
+                sndPlaySfx(SFX_UI_MOVE_CHIME);
+            } else if (btnPress & L_JPAD) {
+                menuSel = (menuSel + 2) % 3;
+                sndPlaySfx(SFX_UI_MOVE_CHIME);
+            } else if (btnPress & (A_BUTTON | START_BUTTON)) {
+                sndPlaySfx(SFX_UI_CONFIRM);
+                if (menuSel == 0) {
+                    chosenState = GAME_STATE_TEST_SETUP;
+                } else if (menuSel == 1) {
+                    chosenState = GAME_STATE_TEST_DETAILS;
+                } else {
+                    chosenState = GAME_STATE_PILOT_SELECT;
+                }
+            } else if (btnPress & B_BUTTON) {
+                sndPlaySfx(SFX_UI_CANCEL);
+                chosenState = GAME_STATE_TEST_DETAILS;
+            }
+        }
+
+        // Render 3D backdrop + 16:9 widescreen-safe 2P Results Scoreboard
+        uvGfxBegin();
+        if (!isCannonball) {
+            proxAnimUpdate();
+            func_8034B624(temp_s0->unk70);
+        } else {
+            uvChan_80204FC4(temp_s0->unk70->unk22C);
+        }
+
+        splitSetHudScissor(-1);
+
+        // Translucent dark backdrop & title banner
+        func_80314154();
+        uvGfxSetFlags(GFX_STATE_XLU);
+        uvGfxClearFlags(GFX_STATE_AA | GFX_STATE_ZBUFFER);
+        uvGfxBindTexture(GFX_STATE_TEXTURE_NONE);
+        splitDrawBoxFill(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, 0x00, 0x04, 0x0C, 0x98);
+        splitDrawBoxFill(14, 204, 306, 230, 0x0C, 0x16, 0x2E, 0xDC);
+        splitDrawBoxBorder(14, 204, 306, 230, 2, 0xFF, 0xD8, 0x38, 0xFF);
+        func_803141E4();
+
+        {
+            char titleBuf[48];
+            uvSprintf(titleBuf, "2P %s", splitVehicleName(temp_s0->veh));
+            splitPrintBoldCentered(160, 207, titleBuf, 0xFF, 0xE6, 0x50, 0xFF);
+        }
+
+        // Side-by-side P1 (Magenta) vs P2 (Cyan) cards
+        splitDrawPlayerCard(12, 156, 0, isCannonball);
+        splitDrawPlayerCard(164, 308, 1, isCannonball);
+
+        // Winner Banner
+        {
+            const char* winTxt;
+            u8 wr, wg, wb;
+            if (sSplitStats[0].totalScore > sSplitStats[1].totalScore) {
+                winTxt = "PLAYER 1 WINS !";
+                wr = 0xFF; wg = 0x55; wb = 0xFF;
+            } else if (sSplitStats[1].totalScore > sSplitStats[0].totalScore) {
+                winTxt = "PLAYER 2 WINS !";
+                wr = 0x00; wg = 0xFF; wb = 0xFF;
+            } else {
+                winTxt = "DRAW GAME !";
+                wr = 0xFF; wg = 0xE6; wb = 0x40;
+            }
+            func_80314154();
+            uvGfxSetFlags(GFX_STATE_XLU);
+            uvGfxClearFlags(GFX_STATE_AA | GFX_STATE_ZBUFFER);
+            uvGfxBindTexture(GFX_STATE_TEXTURE_NONE);
+            splitDrawBoxFill(44, 44, 276, 68, 0x0E, 0x10, 0x22, 0xE4);
+            splitDrawBoxBorder(44, 44, 276, 68, 2, wr, wg, wb, 0xFF);
+            func_803141E4();
+            splitPrintBoldCentered(160, 46, winTxt, wr, wg, wb, 0xFF);
+        }
+
+        // Bottom 3-button menu bar
+        func_80314154();
+        uvGfxSetFlags(GFX_STATE_XLU);
+        uvGfxClearFlags(GFX_STATE_AA | GFX_STATE_ZBUFFER);
+        uvGfxBindTexture(GFX_STATE_TEXTURE_NONE);
+        for (i = 0; i < 3; i++) {
+            s32 bx0 = menuCx[i] - 46;
+            s32 bx1 = menuCx[i] + 46;
+            if (i == menuSel) {
+                splitDrawBoxFill(bx0, 14, bx1, 38, 0x26, 0x38, 0x62, 0xEB);
+                splitDrawBoxBorder(bx0, 14, bx1, 38, 2, 0xFF, 0xE6, 0x40, 0xFF);
+            } else {
+                splitDrawBoxFill(bx0, 14, bx1, 38, 0x0E, 0x14, 0x24, 0xC8);
+                splitDrawBoxBorder(bx0, 14, bx1, 38, 1, 0x68, 0x7A, 0x98, 0xFF);
+            }
+        }
+        func_803141E4();
+
+        for (i = 0; i < 3; i++) {
+            if (i == menuSel) {
+                splitPrintBoldCentered(menuCx[i], 16, menuLabels[i], 0xFF, 0xF0, 0x60, 0xFF);
+            } else {
+                splitPrintBoldCentered(menuCx[i], 16, menuLabels[i], 0xC4, 0xCE, 0xDC, 0xFF);
+            }
+        }
+
+        uvFontGenDlist();
+        uvGfxEnd();
+    }
+
+    sSplitResultsPending = 0;
+    func_802ECE94(arg0);
+    if (chosenState == GAME_STATE_TEST_SETUP) {
+        sndPlaySfx(SFX_UI_TEST_START);
+    }
+    return chosenState;
+}
+
+RECOMP_PATCH s32 gameUpdateStateResults(Unk80362690* arg0) {
+    Unk80362690_Unk0* temp_s0;
+    s32 var_v1;
+    f32 sp38;
+    f32 var_fs0;
+
+    if (gSplitActive || sSplitResultsPending) {
+        uvEventPost(0xC, 0);
+        return splitRun2PResultsScreen(arg0, 0);
+    }
+
+    // ---- Original 1P gameUpdateStateResults ----
+    var_fs0 = 0.0f;
+    temp_s0 = &arg0->unkC[arg0->unk9C];
+    uvEventPost(0xC, 0);
+    if (arg0->unkA4) {
+        func_802EBBC8(arg0);
+        if (D_8034F164 != 0) {
+            return 2;
+        }
+        func_80344258(1);
+        return GAME_STATE_TITLE;
+    }
+    if (temp_s0->veh == VEHICLE_CANNONBALL) {
+        D_803676FC = (CannonballData*)D_80362748[arg0->unk9C];
+        cannonLandedFrame(D_803676FC);
+        return GAME_STATE_TEST_UPDATE;
+    }
+    if (temp_s0->unk79 != 0) {
+        switch (temp_s0->veh) {
+        case VEHICLE_HANG_GLIDER:
+            func_802F041C((HangGliderData*)temp_s0->vehicleData);
+            break;
+        case VEHICLE_GYROCOPTER:
+            func_802F764C((GyrocopterData*)temp_s0->vehicleData);
+            break;
+        case VEHICLE_ROCKET_BELT:
+            func_80325E1C((RocketBeltData*)temp_s0->vehicleData);
+            break;
+        case VEHICLE_CANNONBALL:
+            cannonPilotLand((CannonballData*)temp_s0->vehicleData);
+            break;
+        case VEHICLE_BIRDMAN:
+            bird_802CD0F8((BirdmanData*)temp_s0->vehicleData);
+            break;
+        }
+    }
+    temp_s0->unk78 = (u8)func_8032B560(temp_s0->unk74, temp_s0->cls, temp_s0->test, temp_s0->veh);
+    if (temp_s0->unk7A != 0) {
+        sp38 = 4.0f;
+    } else if (temp_s0->unk79 != 0) {
+        sp38 = 1.0f;
+    } else {
+        sp38 = 4.0f;
+    }
+    while (var_fs0 < sp38) {
+        switch (temp_s0->veh) {
+        case VEHICLE_HANG_GLIDER:
+            func_802EEB00((HangGliderData*)temp_s0->vehicleData, temp_s0->unk78);
+            break;
+        case VEHICLE_GYROCOPTER:
+            func_802F56B4((GyrocopterData*)temp_s0->vehicleData, temp_s0->unk78);
+            break;
+        case VEHICLE_ROCKET_BELT:
+            func_803273C8((RocketBeltData*)temp_s0->vehicleData, temp_s0->unk78);
+            break;
+        case VEHICLE_CANNONBALL:
+            cannonMovementFrame((CannonballData*)temp_s0->vehicleData, arg0->state);
+            break;
+        case VEHICLE_SKY_DIVING:
+            skydivingMovementFrame((SkyDivingData*)temp_s0->vehicleData, arg0->state);
+            break;
+        case VEHICLE_BIRDMAN:
+            bird_802CEB68((BirdmanData*)temp_s0->vehicleData, temp_s0->unk78);
+            break;
+        }
+        uvGfxBegin();
+        proxAnimUpdate();
+        taskFrameUpdate(&temp_s0->unk2C, 0.0f);
+        func_8034B624(temp_s0->unk70);
+        func_80313D74();
+        uvGfxEnd();
+        var_fs0 += D_8034F854;
+    }
+    hudText_8031D8E0(-1, 0.0f, 0.0f);
+    hudWarningText(-1, 0.0f, 0.0f);
+    hudGetState()->renderFlags = 0;
+    hud_8031DAA8(0, 0.0f);
+    resultInit(1);
+    while ((var_v1 = resultMenuChoose(1)) == 0) {
+        switch (temp_s0->veh) {
+        case VEHICLE_HANG_GLIDER:
+            func_802EEB00((HangGliderData*)temp_s0->vehicleData, temp_s0->unk78);
+            break;
+        case VEHICLE_GYROCOPTER:
+            func_802F56B4((GyrocopterData*)temp_s0->vehicleData, temp_s0->unk78);
+            break;
+        case VEHICLE_ROCKET_BELT:
+            func_803273C8((RocketBeltData*)temp_s0->vehicleData, temp_s0->unk78);
+            break;
+        case VEHICLE_CANNONBALL:
+            cannonMovementFrame((CannonballData*)temp_s0->vehicleData, arg0->state);
+            break;
+        case VEHICLE_SKY_DIVING:
+            skydivingMovementFrame((SkyDivingData*)temp_s0->vehicleData, arg0->state);
+            break;
+        case VEHICLE_BIRDMAN:
+            bird_802CEB68((BirdmanData*)temp_s0->vehicleData, temp_s0->unk78);
+            break;
+        }
+        uvGfxBegin();
+        proxAnimUpdate();
+        taskFrameUpdate(&temp_s0->unk2C, 0.0f);
+        func_8034B624(temp_s0->unk70);
+        resultDrawTally(1);
+        if (gCurrentMusicId != BGM_RESULTS) {
+            uvEventPost(0x12, 0);
+            sndSetMusic(BGM_RESULTS);
+            sndSetMusicState(MUS_STATE_PLAY_SEQ);
+            func_8033FCD0(0xFF);
+        }
+        uvGfxEnd();
+    }
+
+    resultDeinit();
+    func_802ECE94(arg0);
+    if (var_v1 == GAME_STATE_TEST_SETUP) {
+        sndPlaySfx(SFX_UI_TEST_START);
+    }
+    return var_v1;
+}
+
+RECOMP_PATCH s32 gameUpdateStateResultsCB(Unk80362690* arg0) {
+    s32 ret;
+
+    if (sSplitResultsPending) {
+        return splitRun2PResultsScreen(arg0, 1);
+    }
+
+    ret = resultHandler(1);
+    func_802ECE94(arg0);
+    if (ret == GAME_STATE_TEST_SETUP) {
+        sndPlaySfx(SFX_UI_TEST_START);
+    }
+    return ret;
 }
