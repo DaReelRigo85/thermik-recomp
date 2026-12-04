@@ -1,7 +1,7 @@
 """Assemble the Windows release of the EU launcher variant (a zip).
 
     python eu\\launcher\\make_release_windows.py <version> --binutils <dir>
-        --git <PortableGit dir> --xwin <xwin.exe> --zig <Zig dir>
+        --git <PortableGit dir> --xwin <xwin.exe> --zig <Zig dir> --ninja <ninja.exe>
 
 Runs on Windows with LLVM, CMake, Ninja and the Visual Studio C++ tools (the
 GitHub windows runner has all of them). The zip holds the program, the sources
@@ -96,6 +96,25 @@ def recompilers(dest):
         copy(next(build.rglob(name)), dest / name)
 
 
+def check_tools(tools):
+    """Every tool must start with only the release and Windows on PATH."""
+    sys.path.insert(0, str(EU / "launcher"))
+    import t64_windows
+    env = t64_windows.tool_env(tools)
+    for program in (r"python\python3.exe", r"git\cmd\git.exe", r"git\bin\bash.exe", r"llvm\bin\clang-cl.exe",
+                    r"llvm\bin\lld-link.exe", r"llvm\bin\llvm-rc.exe", r"llvm\bin\llvm-lib.exe",
+                    r"llvm\bin\llvm-mt.exe", r"cmake\bin\cmake.exe", r"ninja\ninja.exe",
+                    r"mips\bin\mips-linux-gnu-as.exe", r"xwin\xwin.exe", r"zig\zig.exe"):
+        flag = {"llvm-rc.exe": "/?", "llvm-mt.exe": "/?", "zig.exe": "version",
+                "llvm-lib.exe": "/?"}.get(program.rsplit("\\", 1)[1], "--version")
+        result = subprocess.run([str(tools / program), flag], env=env, capture_output=True, text=True,
+                                errors="replace")
+        output = (result.stdout + result.stderr).strip()
+        print(f"{program}: {result.returncode} {output.splitlines()[0] if output else ''}")
+        if result.returncode or not output:
+            sys.exit(f"{program} does not run from the release folder.")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("version")
@@ -103,6 +122,8 @@ def main():
     parser.add_argument("--git", type=Path, required=True)
     parser.add_argument("--xwin", type=Path, required=True)
     parser.add_argument("--zig", type=Path, required=True)
+    parser.add_argument("--ninja", type=Path, required=True,
+                        help="ninja.exe itself; one found on PATH may be a package manager's shim")
     args = parser.parse_args()
 
     name = f"thermic64-recomp-{args.version}-windows-x64"
@@ -124,12 +145,14 @@ def main():
     cmake = program_files / "CMake"
     shutil.copytree(cmake / "bin", tools / "cmake" / "bin", ignore=shutil.ignore_patterns("cmake-gui.exe", "Qt*"))
     shutil.copytree(cmake / "share", tools / "cmake" / "share", ignore=shutil.ignore_patterns("doc", "man"))
-    copy(Path(shutil.which("ninja")), tools / "ninja" / "ninja.exe")
+    copy(args.ninja, tools / "ninja" / "ninja.exe")
     shutil.copytree(args.binutils / "bin", tools / "mips" / "bin")
     shutil.copytree(args.binutils / "licenses", licenses, dirs_exist_ok=True)
     copy(args.xwin, tools / "xwin" / "xwin.exe")
     msvc_redist(tools / "redist")
     recompilers(tools / "recompiler")
+
+    check_tools(tools)
 
     run("clang-cl", "/nologo", "/O2", "/MT", "/DUNICODE", "/D_UNICODE", EU / "launcher" / "win_stub.c",
         f"/Fo{WORK / 'win_stub.obj'}", f"/Fe{folder / 'Thermic64.exe'}",

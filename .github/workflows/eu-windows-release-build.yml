@@ -65,7 +65,7 @@ jobs:
           name: mips-binutils
           path: ${{ runner.temp }}/mips-binutils
 
-      - name: PortableGit, xwin and Zig
+      - name: PortableGit, xwin, Zig and Ninja
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -83,6 +83,8 @@ jobs:
           Invoke-WebRequest "https://ziglang.org/download/$env:ZIG_VERSION/$zig.zip" -OutFile "$tmp\dl\$zig.zip"
           7z x -y "-o$tmp" "$tmp\dl\$zig.zip" | Out-Null
           Rename-Item "$tmp\$zig" zig
+          gh release download -R ninja-build/ninja -p "ninja-win.zip" -D "$tmp\dl"
+          7z x -y "-o$tmp\ninja" "$tmp\dl\ninja-win.zip" | Out-Null
 
       - name: Release zip
         shell: pwsh
@@ -93,7 +95,7 @@ jobs:
           $file = "${{ inputs.file }}"
           if (-not $file) { $file = "test" }
           $xwin = (Get-ChildItem -Recurse "$tmp\xwin" -Filter xwin.exe | Select-Object -First 1).FullName
-          python eu/launcher/make_release_windows.py $file --binutils "$tmp\mips-binutils" --git "$tmp\portablegit" --xwin $xwin --zig "$tmp\zig"
+          python eu/launcher/make_release_windows.py $file --binutils "$tmp\mips-binutils" --git "$tmp\portablegit" --xwin $xwin --zig "$tmp\zig" --ninja "$tmp\ninja\ninja.exe"
 
       - name: Setup run with a stand-in ROM
         if: github.event_name == 'push' && github.ref == 'refs/heads/eu-windows'
