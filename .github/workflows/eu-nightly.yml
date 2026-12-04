@@ -7,6 +7,9 @@
 # Stable: "Run workflow" with a version like 0.1.0. Normal release, tag v0.1.0.
 #
 # Every build has its own tag, because RecompLauncher finds updates by the tag.
+# File names carry only the date or version: for an AppImage added by hand,
+# RecompLauncher sees a newer one as the same game only if the names match
+# apart from such parts. So no commit id in the file name.
 # The schedule and the "Run workflow" button only work from the copy of this
 # file on the default branch. It builds the branch eu-installer.
 name: EU installer release
@@ -61,13 +64,15 @@ jobs:
                   exit 1
               fi
               tag="v$number"
+              file="$tag"
               prerelease=false
               if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" > /dev/null 2>&1; then
                   echo "::error::$tag exists already. Use a new version number."
                   exit 1
               fi
           else
-              tag="nightly-$(date -u +%Y%m%d)-${head::7}"
+              file="$(date -u +%Y%m%d)"
+              tag="nightly-$file-${head::7}"
               prerelease=true
               last="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq \
                   '[.[] | select((.draft | not) and (.tag_name | test("^(v[0-9]|nightly-)")))] | sort_by(.published_at) | last | .tag_name // empty')" || last=""
@@ -82,6 +87,7 @@ jobs:
               echo "build=$build"
               echo "sha=$head"
               echo "tag=$tag"
+              echo "file=$file"
               echo "prerelease=$prerelease"
               echo "week=$(date -u +%G-%V)"
           } >> "$GITHUB_OUTPUT"
@@ -111,7 +117,7 @@ jobs:
 
       - name: Build release
         if: steps.check.outputs.build == 'true'
-        run: bash eu/launcher/make_release.sh "${{ steps.check.outputs.tag }}"
+        run: bash eu/launcher/make_release.sh "${{ steps.check.outputs.file }}"
 
       - name: Smoke test (build tools in the sandbox)
         if: steps.check.outputs.build == 'true'
@@ -138,10 +144,11 @@ jobs:
           TAG: ${{ steps.check.outputs.tag }}
           SHA: ${{ steps.check.outputs.sha }}
           PRERELEASE: ${{ steps.check.outputs.prerelease }}
+          FILE: ${{ steps.check.outputs.file }}
         run: |
           cd eu/dist/release
-          files=(pilotwings64-eu-recomp-"$TAG"-linux-x86_64.AppImage
-                 pilotwings64-eu-recomp-"$TAG"-linux-x86_64.tar.gz)
+          files=(pilotwings64-eu-recomp-"$FILE"-linux-x86_64.AppImage
+                 pilotwings64-eu-recomp-"$FILE"-linux-x86_64.tar.gz)
           sha256sum "${files[@]}" > SHA256SUMS.txt
           printf '%s\n' \
               "Build von \`$BRANCH\` (${SHA::7}), Linux / Steam Deck." \
