@@ -1,0 +1,173 @@
+# Builds of the EU installer (Linux / Steam Deck). Needs no ROM: a release
+# holds only sources and build tools.
+#
+# Nightly: once per night, only if something other than documentation or CI
+#   files changed since the last release. Pre-release, tag
+#   nightly-<date>-<commit>. The last 5 are kept.
+# Stable: "Run workflow" with a version like 0.1.0. Normal release, tag v0.1.0.
+#
+# Every build has its own tag, because RecompLauncher finds updates by the tag.
+# The schedule and the "Run workflow" button only work from the copy of this
+# file on the default branch. It builds the branch eu-installer.
+name: EU installer release
+
+on:
+  schedule:
+    - cron: '23 2 * * *'   # 02:23 UTC
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Stable version, e.g. 0.1.0 (empty = nightly)
+        type: string
+        required: false
+      force:
+        description: Build a nightly even without changes
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: eu-nightly
+  cancel-in-progress: false
+
+env:
+  BRANCH: eu-installer
+  KEEP_NIGHTLIES: 5
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.BRANCH }}
+
+      - name: Version and changes
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION_INPUT: ${{ inputs.version }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          head="$(git rev-parse HEAD)"
+          build=true
+          if [ -n "$VERSION_INPUT" ]; then
+              number="${VERSION_INPUT#v}"
+              if ! [[ "$number" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+                  echo "::error::The version must look like 0.1.0"
+                  exit 1
+              fi
+              tag="v$number"
+              prerelease=false
+              if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" > /dev/null 2>&1; then
+                  echo "::error::$tag exists already. Use a new version number."
+                  exit 1
+              fi
+          else
+              tag="nightly-$(date -u +%Y%m%d)-${head::7}"
+              prerelease=true
+              last="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq \
+                  '[.[] | select((.draft | not) and (.tag_name | test("^(v[0-9]|nightly-)")))] | sort_by(.published_at) | last | .tag_name // empty')" || last=""
+              if [ "$FORCE" != true ] && [ -n "$last" ]; then
+                  if files="$(gh api "repos/$GITHUB_REPOSITORY/compare/$last...$head" --jq '.files[].filename')"; then
+                      grep -qvE '\.md$|^\.github/|^$' <<< "$files" || build=false
+                  fi
+              fi
+              [ "$build" = true ] || echo "Nothing to build since $last." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          {
+              echo "build=$build"
+              echo "sha=$head"
+              echo "tag=$tag"
+              echo "prerelease=$prerelease"
+              echo "week=$(date -u +%G-%V)"
+          } >> "$GITHUB_OUTPUT"
+
+      # RecompFrontend is left out on purpose: it is not shipped.
+      - name: Submodules
+        if: steps.check.outputs.build == 'true'
+        run: |
+          git submodule update --init --recursive --depth 1 -- \
+              lib/N64ModernRuntime lib/RT64 lib/Pilotwings64Decomp
+
+      - name: Packages
+        if: steps.check.outputs.build == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y debootstrap xz-utils wget file bubblewrap
+
+      # Created again every week, so Ubuntu updates get in.
+      - name: Cached build tools
+        if: steps.check.outputs.build == 'true'
+        uses: actions/cache@v6
+        with:
+          path: |
+            eu/dist/release/work/rootfs.tar.xz
+            eu/dist/release/work/packages.txt
+          key: rootfs-${{ steps.check.outputs.week }}-${{ hashFiles('eu/launcher/make_release.sh', 'lib/Pilotwings64Decomp/requirements.txt') }}
+
+      - name: Build release
+        if: steps.check.outputs.build == 'true'
+        run: bash eu/launcher/make_release.sh "${{ steps.check.outputs.tag }}"
+
+      - name: Smoke test (build tools in the sandbox)
+        if: steps.check.outputs.build == 'true'
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          root="$RUNNER_TEMP/rootfs"
+          mkdir -p "$root"
+          tar -xf eu/dist/release/work/rootfs.tar.xz -C "$root" --no-same-owner
+          bwrap --die-with-parent --bind "$root" / --dev /dev --proc /proc --tmpfs /tmp \
+              --clearenv --setenv PATH /opt/splat/bin:/usr/bin:/bin /bin/bash -ec '
+                  for t in git cmake ninja pkg-config c++ clang \
+                      mips-linux-gnu-as mips-linux-gnu-ld mips-linux-gnu-objcopy; do
+                      command -v "$t" || { echo "missing: $t"; exit 1; }
+                  done
+                  pkg-config --exists sdl2 freetype2 gtk+-3.0 vulkan
+                  /opt/splat/bin/python3 -c "import splat, ipl3checksum, mapfile_parser, git"
+              '
+          rm -rf "$root"
+
+      - name: Publish release
+        if: steps.check.outputs.build == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.check.outputs.tag }}
+          SHA: ${{ steps.check.outputs.sha }}
+          PRERELEASE: ${{ steps.check.outputs.prerelease }}
+        run: |
+          cd eu/dist/release
+          files=(pilotwings64-eu-recomp-"$TAG"-linux-x86_64.AppImage
+                 pilotwings64-eu-recomp-"$TAG"-linux-x86_64.tar.gz)
+          sha256sum "${files[@]}" > SHA256SUMS.txt
+          printf '%s\n' \
+              "Build von \`$BRANCH\` (${SHA::7}), Linux / Steam Deck." \
+              "" \
+              "Enthält weder ROM noch Spielcode. Beim Einrichten wird aus deiner EU-ROM gebaut." \
+              "" \
+              "AppImage herunterladen, \`chmod +x\`, starten. Das tar.gz ist dasselbe als Ordner." \
+              > notes.md
+          options=(--latest)
+          if [ "$PRERELEASE" = true ]; then
+              options=(--prerelease)
+              # A second run for the same commit on the same day replaces the first.
+              gh release delete "$TAG" -R "$GITHUB_REPOSITORY" --cleanup-tag --yes 2> /dev/null || true
+          fi
+          gh release create "$TAG" "${files[@]}" SHA256SUMS.txt -R "$GITHUB_REPOSITORY" \
+              --target "$SHA" --title "$TAG" --notes-file notes.md "${options[@]}"
+
+      - name: Remove old nightlies
+        if: steps.check.outputs.build == 'true' && steps.check.outputs.prerelease == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The single rolling release "nightly" of the first pipeline version.
+          gh release delete nightly -R "$GITHUB_REPOSITORY" --cleanup-tag --yes 2> /dev/null || true
+          old="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq \
+              "[.[] | select(.prerelease and (.tag_name | startswith(\"nightly-\")))] | sort_by(.published_at) | reverse | .[$KEEP_NIGHTLIES:] | .[].tag_name")"
+          for tag in $old; do
+              gh release delete "$tag" -R "$GITHUB_REPOSITORY" --cleanup-tag --yes
+          done
