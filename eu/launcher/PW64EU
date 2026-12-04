@@ -19,6 +19,9 @@ EXE = "Pilotwings64Recomp"
 HERE = Path(__file__).resolve().parent
 SOURCE = HERE / "source" if (HERE / "source").is_dir() else HERE.parents[1]
 FETCHED = ["lib/RecompFrontend"]  # never shipped: no published licence
+# Where the data folder appears inside the build sandbox. The libraries' shader
+# commands break on spaces, and launcher libraries often have them in the path.
+SANDBOX_DATA = "/pw64data"
 
 
 class Fail(Exception):
@@ -213,11 +216,11 @@ def sandbox(data, game, accepted):
     cmd = [bwrap, "--die-with-parent", "--bind", str(rootfs), "/", "--dev", "/dev",
            "--proc", "/proc", "--tmpfs", "/tmp",
            "--ro-bind", "/etc/resolv.conf", "/etc/resolv.conf",
-           "--ro-bind", str(release), str(release), "--bind", str(data), str(data)]
+           "--ro-bind", str(release), str(release), "--bind", str(data), SANDBOX_DATA]
     if game:
         game = str(Path(game).resolve())
         cmd += ["--ro-bind", game, game]
-    cmd += ["--chdir", str(data)]
+    cmd += ["--chdir", SANDBOX_DATA]
     env = {k: v for k, v in os.environ.items()
            if k.startswith("RECOMPLAUNCHER") or k.lower() in ("http_proxy", "https_proxy", "no_proxy")}
     env.update(PATH="/opt/splat/bin:/usr/bin:/bin", HOME="/tmp", LANG="C.UTF-8",
@@ -226,13 +229,14 @@ def sandbox(data, game, accepted):
     if probe.returncode:
         raise Fail(probe.stderr[-1500:] + "\nThe build sandbox could not start. Inside a Flatpak "
                    "this may not work: run PW64EU once outside of it.")
-    inner = ["/opt/splat/bin/python3", str(release / "PW64EU"), "--prepare", "--data", str(data)]
+    inner = ["/opt/splat/bin/python3", str(release / "PW64EU"), "--prepare", "--data", SANDBOX_DATA]
     inner += [f"--game={game}"] if game else []
     inner += ["--accept-downloads"] if accepted else []
     p = subprocess.Popen(cmd + inner, env=env, text=True, errors="replace",
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     tail = collections.deque(maxlen=8)
     for line in p.stdout:
+        line = line.replace(SANDBOX_DATA, str(data))  # the paths the player can open
         m = re.match(r"progress ([\d.]+) (.*)", line)
         if m:
             progress(float(m[1]), m[2].rstrip())
@@ -300,6 +304,8 @@ def prepare(data, game, accepted):
         return sandbox(data, game, accepted)
     check_tools()
     cache, src = data / "cache", data / "src"
+    if re.search(r"\s", str(src)):  # only without the sandbox, see SANDBOX_DATA
+        raise Fail(f"The build fails in a path with spaces: {data}\nChoose another one with --data.")
     modules = {path: fetch_module(cache, path, pin, accepted)
                for path, pin in info["fetch"].items()}
     # splat comes from pip unless it is installed already.

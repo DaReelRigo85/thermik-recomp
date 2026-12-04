@@ -111,6 +111,18 @@ EU-ROM, gebaut wird auf seinem Rechner. Linux/Steam Deck zuerst, Windows später
 - Repo ist privat, soll später öffentlich werden. Vorher: Weitergabe des Rootfs
   klären (siehe unten).
 
+## Erledigt (Fix: Leerzeichen im Pfad)
+
+- Einrichtung im RecompLauncher brach auf dem Steam Deck beim Bauen ab: Der
+  Bibliotheksordner `Recomp Library` hat ein Leerzeichen, RT64 ruft den
+  Shader-Compiler dann als `"LD_LIBRARY_PATH=..."` auf (`/bin/sh: not found`).
+- `PW64EU` bindet den Datenordner in der Sandbox nach `/pw64data`; Ausgaben
+  werden auf den echten Pfad zurückübersetzt. Ohne Sandbox: sofortiger Abbruch
+  bei Leerzeichen.
+- Geprüft: mit dem Rootfs aus dem Release unter `/pw64data` alle 706 Schritte der
+  Bibliotheken gebaut (ohne ROM); Sandbox-Aufruf mit Attrappe statt `bwrap`.
+  **Nicht getestet:** Hauptprogramm bauen/linken, echtes `bwrap`, Steam Deck.
+
 ## Als Nächstes
 
 0. **Release holen:** neuestes `nightly-*` auf GitHub (oder selbst bauen:
