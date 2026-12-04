@@ -3,6 +3,7 @@
   "format": 1,
   "name": "Pilotwings 64: Recompiled (Europe)",
   "repo": "DaReelRigo85/thermik-recomp",
+  "system": { "linux": { "glibc": "2.39" } },
   "inputs": [
     {
       "id": "game",
@@ -28,7 +29,7 @@
       {
         "id": "downloads",
         "label": "Download build parts",
-        "note": "RecompFrontend from GitHub (no published licence) and Python packages for the build.",
+        "note": "RecompFrontend from GitHub (no published licence), needed for menus and input.",
         "os": ["linux"],
         "required": true,
         "args": ["--accept-downloads"]

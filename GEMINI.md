@@ -62,20 +62,44 @@ EU-ROM, gebaut wird auf seinem Rechner. Linux/Steam Deck zuerst, Windows später
 - **Nicht getestet:** vollständiger Build mit echter ROM, Spielstart,
   RecompLauncher selbst, Steam Deck, Dialoge im Standalone-Start.
 
+## Erledigt (Paket 3)
+
+| Was | Warum |
+|---|---|
+| `eu/launcher/make_release.sh <Version>`: Ubuntu-24.04-Rootfs per `debootstrap` mit Toolchain, Headern und splat, dazu Release-Ordner, `.tar.gz` und AppImage | SteamOS hat keine verlässliche Build-Umgebung; ein Rootfs vermeidet Pfad-Umbauten. glibc 2.39 liegt unter SteamOS 2.41 |
+| `PW64EU` baut innerhalb des Rootfs mit `bwrap`; RecompFrontend wird auch darin geladen | Spieler braucht weder Compiler noch Root. Vom System nötig: `python3`, `tar`, `xz`, `bwrap` |
+| Parallele Jobs: etwa 2 GB RAM je Job (`PW64_JOBS` überschreibt) | Speicherabbrüche vermeiden |
+| Rootfs wird nach erfolgreichem Build gelöscht | Platz sparen; nach Updates neu entpackt |
+| `--make-folder` kopiert nur von git verfolgte Dateien | Eine US-ROM oder Bauergebnisse in `lib/Pilotwings64Decomp` dürfen nie ins Release |
+| Aus gemountetem AppImage werden die Quellen nach `{data}/cache/release` kopiert | FUSE-Mounts lassen sich vermutlich nicht zuverlässig in die Sandbox binden |
+| Standalone: Fortschrittsfenster (zenity) und Fehlerdialog | Doppelklick ohne Terminal |
+
+### Prüfstand Paket 3
+
+- `make_release.sh` komplett mit **Attrappe statt Rootfs**: Ordner, `.tar.gz`
+  (ca. 133 MB ohne echtes Rootfs) und AppImage entstehen.
+- Entpacktes Release mit **Attrappe statt `bwrap`** und Ersatz-Buildskript:
+  Entpacken, Kopie aus AppImage, Download, Installation, Start, Fehlerfall.
+- `recomplauncher.json` besteht die Schemaprüfung.
+- **Nicht getestet:** `debootstrap` und Paketinstallation, echte `bwrap`-Sandbox,
+  Build mit echter ROM, Steam Deck, RecompLauncher (insbesondere als Flatpak,
+  verschachtelte Sandbox), zenity-Fenster.
+
 ## Als Nächstes
 
-0. **Echter Test** (WSL2, Ubuntu 24.04, im Projektordner):
-   `eu/launcher/PW64EU --prepare --game="$HOME/roms/pw64.eu.z64" --accept-downloads --data "$HOME/pw64test"`
-   danach `eu/launcher/PW64EU --play --data "$HOME/pw64test"`.
-   EU-ROM SHA-1: `fa4e0a1941eea83e09ca00197569e2464d70ecb0`.
-   Prüfen: Splitscreen, Online-Lobby, GFX-Umschaltung.
-1. **Paket 3:** Linux/Deck-Paket mit Toolchain, Sysroot und splat, als `.tar.gz`
-   und AppImage; glibc höchstens 2.41. Ausgangspunkt:
-   `eu/launcher/PW64EU --make-folder eu/dist/launcher` (derzeit ca. 500 MB,
-   verkleinern). Bis dahin nutzt das Programm Werkzeuge des Systems.
-2. In `recomplauncher.json` noch `saves` ergänzen (Speicherpfad von librecomp
-   unter `{data}/Pilotwings64Recomp` prüfen).
-3. **Paket 4:** Windows. Erst Machbarkeit prüfen, Entscheidung offen.
+0. **Release bauen** (WSL2, Ubuntu 24.04):
+   `sudo apt install debootstrap xz-utils wget file`
+   `git submodule update --init --recursive`
+   `bash eu/launcher/make_release.sh 0.1.0`
+1. **Auf dem Steam Deck testen** (Desktop-Modus): AppImage starten, EU-ROM
+   wählen. Log: `~/.local/share/pw64eu-recomp/build.log`.
+   Danach im RecompLauncher (Developer tools, "Add a build").
+2. In `recomplauncher.json` noch `saves` ergänzen.
+3. Vor Veröffentlichung: Weitergabe des Rootfs prüfen (Ubuntu-Pakete u. a. unter
+   GPL; Copyright-Dateien bleiben enthalten, Paketliste in
+   `rootfs-packages.txt`, Quellcode-Bereitstellung klären). GitHub-Assets
+   höchstens 2 GiB.
+4. **Paket 4:** Windows. Erst Machbarkeit prüfen, Entscheidung offen.
 
 ## Vorgaben von RecompLauncher
 
