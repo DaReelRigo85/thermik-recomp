@@ -17,6 +17,8 @@ shutil.copytree(release, copy)
 
 rom = bytearray(8 * 1024 * 1024)
 rom[:4] = b"\x80\x37\x12\x40"
+rom[0x20:0x34] = b"Pilot Wings64".ljust(20)  # splat writes the header as text
+rom[0x3B:0x3F] = b"NPWP"
 rom_path = work / "Recomp Library" / "dummy rom.z64"
 rom_path.write_bytes(rom)
 sha1 = hashlib.sha1(rom).hexdigest()
