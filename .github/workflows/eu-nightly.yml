@@ -2,17 +2,21 @@
 # Publishes the AppImage and the tar.gz as the pre-release "nightly".
 # Needs no ROM: the release holds only sources and build tools.
 #
-# The schedule and the "Run workflow" button only work from the copy of this
-# file on the default branch. Both copies build the branch eu-installer.
+# Runs once per night and only builds if something other than documentation or
+# CI files changed since the last nightly. The schedule and the "Run workflow"
+# button only work from the copy of this file on the default branch. It builds
+# the branch eu-installer.
 name: EU installer nightly
 
 on:
   schedule:
     - cron: '23 2 * * *'   # 02:23 UTC
   workflow_dispatch:
-  push:
-    branches: [eu-installer]
-    paths: ['.github/workflows/eu-nightly.yml']
+    inputs:
+      force:
+        description: Build even without changes
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -34,18 +38,21 @@ jobs:
         with:
           ref: ${{ env.BRANCH }}
 
-      - name: Check for new commits
+      - name: Check for changes
         id: check
         env:
           GH_TOKEN: ${{ github.token }}
+          FORCE: ${{ inputs.force }}
         run: |
           head="$(git rev-parse HEAD)"
-          last="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha 2> /dev/null || true)"
+          last="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha 2> /dev/null)" || last=""
           build=true
-          if [ "$GITHUB_EVENT_NAME" = schedule ] && [ "$last" = "$head" ]; then
-              build=false
-              echo "Nothing new since the last nightly." >> "$GITHUB_STEP_SUMMARY"
+          if [ "$FORCE" != true ] && [ -n "$last" ]; then
+              if files="$(gh api "repos/$GITHUB_REPOSITORY/compare/$last...$head" --jq '.files[].filename')"; then
+                  grep -qvE '\.md$|^\.github/|^$' <<< "$files" || build=false
+              fi
           fi
+          [ "$build" = true ] || echo "Nothing to build since the last nightly." >> "$GITHUB_STEP_SUMMARY"
           {
               echo "build=$build"
               echo "sha=$head"

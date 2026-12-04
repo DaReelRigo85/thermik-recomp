@@ -85,12 +85,25 @@ EU-ROM, gebaut wird auf seinem Rechner. Linux/Steam Deck zuerst, Windows später
   Build mit echter ROM, Steam Deck, RecompLauncher (insbesondere als Flatpak,
   verschachtelte Sandbox), zenity-Fenster.
 
+## Erledigt (Nightly-Pipeline)
+
+- `.github/workflows/eu-nightly.yml`: baut `eu-installer` und veröffentlicht
+  AppImage, tar.gz und SHA256SUMS als Pre-Release `nightly` (wird ersetzt).
+- Läuft 1x pro Nacht (02:23 UTC) und baut nur, wenn sich seit dem letzten
+  Nightly mehr als `*.md` und `.github/` geändert hat. Manuell: "Run workflow"
+  (`force` erzwingt den Build). Kein Push-Trigger (Nutzerwunsch).
+- Zeitplan wirkt erst, wenn die Datei auf `main` liegt (PR #1). Änderungen am
+  Workflow immer auf `main` **und** `eu-installer` halten.
+- Erster Lauf am 04.12.2026 erfolgreich (ca. 11 Min.): debootstrap, Release,
+  Smoke-Test der Werkzeuge im bwrap-Sandbox; AppImage ca. 401 MB. Noch nicht
+  getestet: Build mit echter ROM, Steam Deck.
+- Repo ist privat: Releases sieht nur, wer Zugriff hat. Actions-Minuten sind
+  begrenzt.
+
 ## Als Nächstes
 
-0. **Release bauen** (WSL2, Ubuntu 24.04):
-   `sudo apt install debootstrap xz-utils wget file`
-   `git submodule update --init --recursive`
-   `bash eu/launcher/make_release.sh 0.1.0`
+0. **Release holen:** Pre-Release `nightly` auf GitHub (oder selbst bauen:
+   `bash eu/launcher/make_release.sh 0.1.0`).
 1. **Auf dem Steam Deck testen** (Desktop-Modus): AppImage starten, EU-ROM
    wählen. Log: `~/.local/share/pw64eu-recomp/build.log`.
    Danach im RecompLauncher (Developer tools, "Add a build").
