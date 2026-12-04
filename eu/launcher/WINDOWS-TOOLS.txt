@@ -4,6 +4,7 @@ Build tools shipped in tools\ of the Windows release. Each keeps its own license
 python      Python (PSF license), with splat and its packages      https://www.python.org
 git         Git for Windows, PortableGit (GPL-2.0 and others)      https://github.com/git-for-windows/git
 llvm        LLVM / Clang / lld (Apache-2.0 with LLVM exceptions)   https://github.com/llvm/llvm-project
+zig         Zig (MIT), for the MIPS C patches                    https://ziglang.org
 cmake       CMake (BSD-3-Clause)                                   https://cmake.org
 ninja       Ninja (Apache-2.0)                                     https://github.com/ninja-build/ninja
 mips        GNU binutils for MIPS (GPL-3.0), see binutils-source.txt

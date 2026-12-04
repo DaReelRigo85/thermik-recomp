@@ -1,7 +1,7 @@
 """Assemble the Windows release of the EU launcher variant (a zip).
 
     python eu\\launcher\\make_release_windows.py <version> --binutils <dir>
-        --git <PortableGit dir> --xwin <xwin.exe>
+        --git <PortableGit dir> --xwin <xwin.exe> --zig <Zig dir>
 
 Runs on Windows with LLVM, CMake, Ninja and the Visual Studio C++ tools (the
 GitHub windows runner has all of them). The zip holds the program, the sources
@@ -47,7 +47,7 @@ def python_with_splat(dest):
 
 
 def llvm(source, dest):
-    for name in ("clang", "clang-cl", "lld-link", "ld.lld", "llvm-rc", "llvm-lib", "llvm-mt"):
+    for name in ("clang-cl", "lld-link", "llvm-rc", "llvm-lib", "llvm-mt"):
         copy(source / "bin" / f"{name}.exe", dest / "bin" / f"{name}.exe")
     for dll in (source / "bin").glob("*.dll"):
         if dll.name.lower().startswith(("msvc", "vcruntime", "concrt", "libxml", "zlib", "zstd")):
@@ -57,10 +57,18 @@ def llvm(source, dest):
     builtins = resources / "lib" / "windows" / "clang_rt.builtins-x86_64.lib"
     if builtins.is_file():
         copy(builtins, dest / "lib" / "clang" / resources.name / "lib" / "windows" / builtins.name)
-    targets = subprocess.run([str(dest / "bin" / "clang.exe"), "--print-targets"],
-                             check=True, capture_output=True, text=True).stdout
-    if "mips" not in targets:
-        sys.exit("This LLVM has no MIPS target; the C patches cannot be built with it.")
+
+
+def zig(source, dest):
+    """For the MIPS C patches: the Windows builds of LLVM have no MIPS target."""
+    copy(source / "zig.exe", dest / "zig.exe")
+    shutil.copytree(source / "lib", dest / "lib")
+    copy(source / "LICENSE", dest / "LICENSE")
+    test = WORK / "mips.c"
+    test.write_text("int f(int a) { return a * 3; }\n")
+    run(dest / "zig.exe", "clang", "-target", "mips", "-mips2", "-mabi=32", "-mno-abicalls",
+        "-ffreestanding", "-nostdinc", "-c", test, "-o", WORK / "mips.o")
+    run(dest / "zig.exe", "ld.lld", WORK / "mips.o", "-nostdlib", "-e", "f", "-o", WORK / "mips.elf")
 
 
 def msvc_redist(dest):
@@ -94,6 +102,7 @@ def main():
     parser.add_argument("--binutils", type=Path, required=True)
     parser.add_argument("--git", type=Path, required=True)
     parser.add_argument("--xwin", type=Path, required=True)
+    parser.add_argument("--zig", type=Path, required=True)
     args = parser.parse_args()
 
     name = f"thermic64-recomp-{args.version}-windows-x64"
@@ -111,6 +120,7 @@ def main():
     python_with_splat(tools / "python")
     shutil.copytree(args.git, tools / "git", ignore=shutil.ignore_patterns("doc", "man"))
     llvm(program_files / "LLVM", tools / "llvm")
+    zig(args.zig, tools / "zig")
     cmake = program_files / "CMake"
     shutil.copytree(cmake / "bin", tools / "cmake" / "bin", ignore=shutil.ignore_patterns("cmake-gui.exe", "Qt*"))
     shutil.copytree(cmake / "share", tools / "cmake" / "share", ignore=shutil.ignore_patterns("doc", "man"))

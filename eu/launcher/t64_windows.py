@@ -191,7 +191,9 @@ def build(core, data, rom, info, accepted, ms_accepted):
         bash = tools / "git" / "bin" / "bash.exe"
         python = tools / "python" / "python.exe"
         llvm = tools / "llvm" / "bin"
-        env.update(PW64_MIPS_CLANG=str(llvm / "clang.exe"), PW64_MIPS_LLD=str(llvm / "ld.lld.exe"))
+        env.update(PW64_MIPS_ZIG=str(tools / "zig" / "zig.exe"),
+                   ZIG_LOCAL_CACHE_DIR=str(short / "cache" / "zig"),
+                   ZIG_GLOBAL_CACHE_DIR=str(short / "cache" / "zig"))
         out = src / "eu" / "build-windows"
 
         run_step(core, log, [python, "tools/patch_all.py"], src, env, .09, "Patching libraries")

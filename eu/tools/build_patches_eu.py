@@ -68,10 +68,11 @@ def rel(path: Path) -> str:
 
 
 def find_llvm():
-    # The Windows release names its own tools: there "bash" may be WSL's.
-    clang, lld = os.environ.get("PW64_MIPS_CLANG"), os.environ.get("PW64_MIPS_LLD")
-    if clang and lld:
-        return clang, lld
+    # The Windows release brings Zig, which holds a Clang and an lld with the
+    # MIPS target; the LLVM builds for Windows leave it out.
+    zig = os.environ.get("PW64_MIPS_ZIG")
+    if zig:
+        return [zig, "clang"], [zig, "ld.lld"]
     probe = (
         'for v in 21 20 19 18 17 16 15 ""; do '
         's=${v:+-$v}; '
@@ -85,7 +86,7 @@ def find_llvm():
     clang, lld = (out + ["", ""])[:2]
     if not clang.strip() or not lld.strip():
         sys.exit("clang and ld.lld were not both found.")
-    return clang.strip(), lld.strip()
+    return [clang.strip()], [lld.strip()]
 
 
 def adapt_source(src: Path) -> Path:
@@ -432,7 +433,7 @@ def main() -> int:
         sys.exit("N64Recomp is not built. Run tools/wsl_build_recompiler.sh first.")
 
     clang, lld = find_llvm()
-    print(f"  using {clang} and {lld}")
+    print(f"  using {' '.join(clang)} and {' '.join(lld)}")
 
     OUT.mkdir(parents=True, exist_ok=True)
     GEN_SRC.mkdir(parents=True, exist_ok=True)
@@ -442,13 +443,13 @@ def main() -> int:
         actual = adapt_source(source)
         obj = OUT / (source.stem + ".o")
         print(f"  cc  {rel(actual)}")
-        run_cmd([clang, *CFLAGS, *DEFINES, *[f"-I{rel(p)}" for p in INCLUDES],
+        run_cmd([*clang, *CFLAGS, *DEFINES, *[f"-I{rel(p)}" for p in INCLUDES],
                  "-c", rel(actual), "-o", rel(obj)])
         objects.append(obj)
 
     elf = OUT / "patches.elf"
     print(f"  ld  {rel(elf)}")
-    run_cmd([lld, *[rel(o) for o in objects], "-nostdlib",
+    run_cmd([*lld, *[rel(o) for o in objects], "-nostdlib",
              "-T", rel(PATCHES / "patches.ld"), "-T", rel(PATCHES / "syms.ld"),
              "-T", rel(EU_DIR / "recomp" / "eu_syms.ld"),
              "-Map", rel(OUT / "patches.map"),

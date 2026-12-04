@@ -65,10 +65,11 @@ jobs:
           name: mips-binutils
           path: ${{ runner.temp }}/mips-binutils
 
-      - name: PortableGit and xwin
+      - name: PortableGit, xwin and Zig
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          ZIG_VERSION: 0.14.1
         run: |
           $ErrorActionPreference = "Stop"
           $PSNativeCommandUseErrorActionPreference = $true
@@ -78,6 +79,10 @@ jobs:
           gh release download -R Jake-Shadle/xwin -p "xwin-*-x86_64-pc-windows-msvc.tar.gz" -D "$tmp\dl"
           New-Item -ItemType Directory "$tmp\xwin" | Out-Null
           tar -xzf (Get-Item "$tmp\dl\xwin-*.tar.gz").FullName -C "$tmp\xwin"
+          $zig = "zig-x86_64-windows-$env:ZIG_VERSION"
+          Invoke-WebRequest "https://ziglang.org/download/$env:ZIG_VERSION/$zig.zip" -OutFile "$tmp\dl\$zig.zip"
+          7z x -y "-o$tmp" "$tmp\dl\$zig.zip" | Out-Null
+          Rename-Item "$tmp\$zig" zig
 
       - name: Release zip
         shell: pwsh
@@ -88,7 +93,7 @@ jobs:
           $file = "${{ inputs.file }}"
           if (-not $file) { $file = "test" }
           $xwin = (Get-ChildItem -Recurse "$tmp\xwin" -Filter xwin.exe | Select-Object -First 1).FullName
-          python eu/launcher/make_release_windows.py $file --binutils "$tmp\mips-binutils" --git "$tmp\portablegit" --xwin $xwin
+          python eu/launcher/make_release_windows.py $file --binutils "$tmp\mips-binutils" --git "$tmp\portablegit" --xwin $xwin --zig "$tmp\zig"
 
       - name: Setup run with a stand-in ROM
         if: github.event_name == 'push' && github.ref == 'refs/heads/eu-windows'
