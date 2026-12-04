@@ -9,6 +9,7 @@ folder with spaces, up to a linked program.
 import hashlib, re, shutil, subprocess, sys
 from pathlib import Path
 
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 release, work = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
 copy = work / "Recomp Library" / "Thermic64"
 data = work / "Recomp Library" / "data"
