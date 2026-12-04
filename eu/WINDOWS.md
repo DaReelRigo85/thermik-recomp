@@ -1,10 +1,23 @@
-# Windows-Build (zum Testen)
+# Windows (zum Testen)
+
+## Release / RecompLauncher (ohne WSL, ohne Adminrechte)
+
+Die Nightly-Releases enthalten `thermic64-recomp-<Datum>-windows-x64.zip`:
+entpacken und `Thermic64.exe` starten, oder in RecompLauncher installieren.
+Die Einrichtung baut aus der eigenen EU-ROM und fragt vor den Downloads
+(RecompFrontend; C-Laufzeit und Windows SDK von Microsoft). Mehrere GB frei
+halten. **Noch nicht mit echter ROM geprüft.**
+
+Daten und Logs: `%LOCALAPPDATA%\thermic64-recomp` (RecompLauncher: Datenordner
+des Spiels), darin `build.log` und `build\thermic64.log`.
+
+## Entwickler-Build (mit WSL)
 
 Gebaut wird auf dem eigenen Rechner aus der eigenen EU-ROM. Alles, was aus der
 ROM erzeugt wird, entsteht in WSL; das Programm selbst baut Windows.
 **Noch nicht mit ROM unter Windows gebaut oder gespielt.**
 
-## Einmalig einrichten (PowerShell)
+### Einmalig einrichten (PowerShell)
 
 ```powershell
 winget install --id Git.Git
@@ -24,7 +37,7 @@ sudo apt update && sudo apt install -y build-essential cmake ninja-build git rsy
     binutils-mips-linux-gnu python3 python3-venv python3-pip clang lld
 ```
 
-## Holen und bauen
+### Holen und bauen
 
 In einen Pfad ohne Leerzeichen klonen:
 
@@ -43,4 +56,4 @@ powershell -ExecutionPolicy Bypass -File eu\tools\build_windows_eu.ps1 -Rom "C:\
 - Wird der Build wegen Speichermangel abgebrochen: `-Jobs 4` anhängen.
 
 Die `.exe` enthält rekompilierten Spielcode: nur selbst nutzen, nicht
-weitergeben. Releases und RecompLauncher-Paket gibt es für Windows noch nicht.
+weitergeben.

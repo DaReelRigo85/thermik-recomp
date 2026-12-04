@@ -1,6 +1,7 @@
 # Builds the Windows release (zip). Used by eu-release.yml, and run by itself on
 # the branch eu-windows to test it, including a setup run with an empty
 # stand-in for the ROM.
+# Like eu-release.yml: keep this file the same on main and nightly.
 name: EU Windows release build
 
 on:
@@ -15,6 +16,10 @@ on:
         description: Version or date in the file name
         type: string
         required: true
+      release_tag:
+        description: Draft release the zip is uploaded to
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -49,12 +54,15 @@ jobs:
     needs: binutils
     runs-on: windows-2022
     timeout-minutes: 90
+    permissions:
+      contents: write   # to upload into the draft release
     steps:
       - run: git config --global core.autocrlf false
 
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
 
       # RecompFrontend is left out on purpose: it is not shipped.
       - name: Submodules
@@ -105,10 +113,11 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           python eu/tools/ci/dummy_rom_test.py eu/dist/release/thermic64-recomp-test-windows-x64 "$env:RUNNER_TEMP\dummy"
 
-      - uses: actions/upload-artifact@v4
-        if: inputs.file != ''
-        with:
-          name: windows-release
-          path: eu/dist/release/thermic64-recomp-*-windows-x64.zip
-          compression-level: 0
-          retention-days: 1
+      - name: Add to the release
+        if: inputs.release_tag != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag }}
+          FILE: ${{ inputs.file }}
+        run: gh release upload "$TAG" "eu/dist/release/thermic64-recomp-$FILE-windows-x64.zip" -R "$GITHUB_REPOSITORY" --clobber

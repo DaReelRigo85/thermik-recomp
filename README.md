@@ -10,7 +10,8 @@ Unofficial, non-commercial and not affiliated with Nintendo.
 **No game data and no recompiled game code is included**, neither in this
 repository nor in the releases.
 
-> **Project status: early.** Linux (x86-64) and Steam Deck only. The setup has
+> **Project status: early.** Linux (x86-64) and Steam Deck; Windows is in testing
+> in the nightly releases. The setup has
 > been run on a Steam Deck through RecompLauncher; split-screen, online play and
 > the graphics options have not been tested systematically yet. Please
 > [report problems](../../issues).
@@ -75,7 +76,14 @@ The US and Japanese versions do not work with these releases.
 - Several GB of free disk space, and about 2 GB of memory per parallel compile
   job. The setup picks the number of jobs itself; `THERMIC64_JOBS` overrides it.
 
-Windows and macOS are not supported yet.
+**Windows 10/11 (in testing, nightly releases only):** download
+`thermic64-recomp-…-windows-x64.zip`, unpack it and start `Thermic64.exe`, or
+install it with RecompLauncher. The release brings its build tools; the setup
+asks before it downloads the Microsoft C runtime and Windows SDK. It has not been
+tried with a real ROM yet. Setup log: `build.log` in
+`%LOCALAPPDATA%\thermic64-recomp` or in the launcher's data folder.
+
+macOS is not supported.
 
 ## Installation
 

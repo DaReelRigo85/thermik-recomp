@@ -1,5 +1,9 @@
-# Builds of the EU installer (Linux / Steam Deck). Needs no ROM: a release
-# holds only sources and build tools.
+# Builds of the EU installer (Linux / Steam Deck, and Windows). Needs no ROM: a
+# release holds only sources and build tools.
+#
+# Windows (eu-windows-release-build.yml) is built beside Linux, for now in
+# nightlies only: set WINDOWS_IN_STABLE to true once it works with a real ROM.
+# Both go into one draft release, published only when every build succeeded.
 #
 # Stable: every push to main with a change other than documentation or CI files
 #   builds a normal release, tag v<version>. The first one is v0.1.0, then the
@@ -50,11 +54,21 @@ concurrency:
 env:
   CHANNEL: ${{ github.event_name == 'push' && 'stable' || inputs.channel || 'nightly' }}
   KEEP_NIGHTLIES: 5
+  WINDOWS_IN_STABLE: false
 
 jobs:
-  build:
+  check:
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 10
+    outputs:
+      build: ${{ steps.check.outputs.build }}
+      branch: ${{ steps.check.outputs.branch }}
+      sha: ${{ steps.check.outputs.sha }}
+      tag: ${{ steps.check.outputs.tag }}
+      file: ${{ steps.check.outputs.file }}
+      prerelease: ${{ steps.check.outputs.prerelease }}
+      week: ${{ steps.check.outputs.week }}
+      windows: ${{ steps.check.outputs.windows }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -113,7 +127,13 @@ jobs:
               fi
           fi
           [ "$build" = true ] || echo "Nothing to build since $last." >> "$GITHUB_STEP_SUMMARY"
+          windows=false
+          if [ "$build" = true ] && [ -f eu/launcher/make_release_windows.py ] \
+              && { [ "$CHANNEL" = nightly ] || [ "$WINDOWS_IN_STABLE" = true ]; }; then
+              windows=true
+          fi
           {
+              echo "windows=$windows"
               echo "build=$build"
               echo "branch=$branch"
               echo "sha=$head"
@@ -123,35 +143,76 @@ jobs:
               echo "week=$(date -u +%G-%V)"
           } >> "$GITHUB_OUTPUT"
 
+      # The builds upload their files into this draft (too large for artifacts).
+      - name: Draft release
+        if: steps.check.outputs.build == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.check.outputs.tag }}
+          SHA: ${{ steps.check.outputs.sha }}
+          PRERELEASE: ${{ steps.check.outputs.prerelease }}
+          BRANCH: ${{ steps.check.outputs.branch }}
+          FILE: ${{ steps.check.outputs.file }}
+          WINDOWS: ${{ steps.check.outputs.windows }}
+        run: |
+          systems="Linux / Steam Deck"
+          [ "$WINDOWS" != true ] || systems="$systems und Windows"
+          {
+              printf '%s\n' \
+                  "Thermic64: Recompiled, Build von \`$BRANCH\` (${SHA::7}), $systems." \
+                  "" \
+                  "Enthält weder ROM noch Spielcode. Beim Einrichten wird aus deiner EU-ROM gebaut." \
+                  "" \
+                  "Linux / Steam Deck: AppImage herunterladen, \`chmod +x\`, starten. Das tar.gz ist dasselbe als Ordner."
+              if [ "$WINDOWS" = true ]; then
+                  printf '%s\n' \
+                      "" \
+                      "Windows 10/11 (zum Testen, noch nicht mit echter ROM geprüft): \`thermic64-recomp-$FILE-windows-x64.zip\` entpacken und \`Thermic64.exe\` starten, oder in RecompLauncher installieren."
+              fi
+          } > notes.md
+          options=()
+          [ "$PRERELEASE" != true ] || options=(--prerelease)
+          # A second run for the same commit on the same day replaces the first.
+          if [ "$PRERELEASE" = true ]; then
+              gh release delete "$TAG" -R "$GITHUB_REPOSITORY" --cleanup-tag --yes 2> /dev/null || true
+          fi
+          gh release create "$TAG" -R "$GITHUB_REPOSITORY" --draft --target "$SHA" \
+              --title "$TAG" --notes-file notes.md "${options[@]}"
+
+  linux:
+    needs: check
+    if: needs.check.outputs.build == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.check.outputs.sha }}
+
       # RecompFrontend is left out on purpose: it is not shipped.
       - name: Submodules
-        if: steps.check.outputs.build == 'true'
         run: |
           git submodule update --init --recursive --depth 1 -- \
               lib/N64ModernRuntime lib/RT64 lib/Pilotwings64Decomp
 
       - name: Packages
-        if: steps.check.outputs.build == 'true'
         run: |
           sudo apt-get update
           sudo apt-get install -y debootstrap xz-utils wget file bubblewrap
 
       # Created again every week, so Ubuntu updates get in.
       - name: Cached build tools
-        if: steps.check.outputs.build == 'true'
         uses: actions/cache@v6
         with:
           path: |
             eu/dist/release/work/rootfs.tar.xz
             eu/dist/release/work/packages.txt
-          key: rootfs-${{ steps.check.outputs.week }}-${{ hashFiles('eu/launcher/make_release.sh', 'lib/Pilotwings64Decomp/requirements.txt') }}
+          key: rootfs-${{ needs.check.outputs.week }}-${{ hashFiles('eu/launcher/make_release.sh', 'lib/Pilotwings64Decomp/requirements.txt') }}
 
       - name: Build release
-        if: steps.check.outputs.build == 'true'
-        run: bash eu/launcher/make_release.sh "${{ steps.check.outputs.file }}"
+        run: bash eu/launcher/make_release.sh "${{ needs.check.outputs.file }}"
 
       - name: Smoke test (build tools in the sandbox)
-        if: steps.check.outputs.build == 'true'
         run: |
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
           root="$RUNNER_TEMP/rootfs"
@@ -168,38 +229,62 @@ jobs:
               '
           rm -rf "$root"
 
-      - name: Publish release
-        if: steps.check.outputs.build == 'true'
+      - name: Add to the release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.check.outputs.tag }}
-          SHA: ${{ steps.check.outputs.sha }}
-          PRERELEASE: ${{ steps.check.outputs.prerelease }}
-          FILE: ${{ steps.check.outputs.file }}
-          BRANCH: ${{ steps.check.outputs.branch }}
+          TAG: ${{ needs.check.outputs.tag }}
+          FILE: ${{ needs.check.outputs.file }}
         run: |
           cd eu/dist/release
-          files=(thermic64-recomp-"$FILE"-linux-x86_64.AppImage
-                 thermic64-recomp-"$FILE"-linux-x86_64.tar.gz)
-          sha256sum "${files[@]}" > SHA256SUMS.txt
-          printf '%s\n' \
-              "Thermic64: Recompiled, Build von \`$BRANCH\` (${SHA::7}), Linux / Steam Deck." \
-              "" \
-              "Enthält weder ROM noch Spielcode. Beim Einrichten wird aus deiner EU-ROM gebaut." \
-              "" \
-              "AppImage herunterladen, \`chmod +x\`, starten. Das tar.gz ist dasselbe als Ordner." \
-              > notes.md
-          options=(--latest)
-          if [ "$PRERELEASE" = true ]; then
-              options=(--prerelease)
-              # A second run for the same commit on the same day replaces the first.
-              gh release delete "$TAG" -R "$GITHUB_REPOSITORY" --cleanup-tag --yes 2> /dev/null || true
+          gh release upload "$TAG" thermic64-recomp-"$FILE"-linux-x86_64.AppImage \
+              thermic64-recomp-"$FILE"-linux-x86_64.tar.gz -R "$GITHUB_REPOSITORY" --clobber
+
+  windows:
+    needs: check
+    if: needs.check.outputs.windows == 'true'
+    uses: ./.github/workflows/eu-windows-release-build.yml
+    with:
+      ref: ${{ needs.check.outputs.sha }}
+      file: ${{ needs.check.outputs.file }}
+      release_tag: ${{ needs.check.outputs.tag }}
+
+  publish:
+    needs: [check, linux, windows]
+    if: >-
+      !cancelled() && needs.linux.result == 'success' &&
+      (needs.windows.result == 'success' || needs.windows.result == 'skipped')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.check.outputs.tag }}
+          PRERELEASE: ${{ needs.check.outputs.prerelease }}
+          FILE: ${{ needs.check.outputs.file }}
+          WINDOWS: ${{ needs.check.outputs.windows }}
+        run: |
+          id="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq \
+              ".[] | select(.draft and .tag_name == \"$TAG\") | .id")"
+          # GitHub's own checksums of the uploaded files.
+          gh api "repos/$GITHUB_REPOSITORY/releases/$id/assets" --jq \
+              '.[] | select(.name != "SHA256SUMS.txt") | "\(.digest // "" | ltrimstr("sha256:"))  \(.name)"' \
+              > SHA256SUMS.txt
+          expected=2
+          [ "$WINDOWS" != true ] || expected=3
+          if [ "$(grep -cE '^[0-9a-f]{64}  thermic64-recomp-' SHA256SUMS.txt)" != "$expected" ]; then
+              cat SHA256SUMS.txt
+              echo "::error::The draft release does not hold the $expected expected files."
+              exit 1
           fi
-          gh release create "$TAG" "${files[@]}" SHA256SUMS.txt -R "$GITHUB_REPOSITORY" \
-              --target "$SHA" --title "$TAG" --notes-file notes.md "${options[@]}"
+          gh release upload "$TAG" SHA256SUMS.txt -R "$GITHUB_REPOSITORY" --clobber
+          latest=true
+          [ "$PRERELEASE" != true ] || latest=false
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$id" \
+              -F draft=false -F prerelease="$PRERELEASE" -f make_latest="$latest" --jq .html_url
 
       - name: Remove old nightlies
-        if: steps.check.outputs.build == 'true' && steps.check.outputs.prerelease == 'true'
+        if: needs.check.outputs.build == 'true' && needs.check.outputs.prerelease == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -207,4 +292,21 @@ jobs:
               "[.[] | select(.prerelease and (.tag_name | startswith(\"nightly-\")))] | sort_by(.published_at) | reverse | .[$KEEP_NIGHTLIES:] | .[].tag_name")"
           for tag in $old; do
               gh release delete "$tag" -R "$GITHUB_REPOSITORY" --cleanup-tag --yes
+          done
+
+  # A failed or cancelled build leaves no half-filled draft behind.
+  discard:
+    needs: [check, linux, windows, publish]
+    if: always() && needs.check.outputs.build == 'true' && needs.publish.result != 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Delete the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.check.outputs.tag }}
+        run: |
+          for id in $(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq \
+              ".[] | select(.draft and .tag_name == \"$TAG\") | .id"); do
+              gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$id"
           done
