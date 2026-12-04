@@ -85,24 +85,29 @@ EU-ROM, gebaut wird auf seinem Rechner. Linux/Steam Deck zuerst, Windows später
   Build mit echter ROM, Steam Deck, RecompLauncher (insbesondere als Flatpak,
   verschachtelte Sandbox), zenity-Fenster.
 
-## Erledigt (Nightly-Pipeline)
+## Erledigt (Release-Pipeline)
 
-- `.github/workflows/eu-nightly.yml`: baut `eu-installer` und veröffentlicht
-  AppImage, tar.gz und SHA256SUMS als Pre-Release `nightly` (wird ersetzt).
-- Läuft 1x pro Nacht (02:23 UTC) und baut nur, wenn sich seit dem letzten
-  Nightly mehr als `*.md` und `.github/` geändert hat. Manuell: "Run workflow"
-  (`force` erzwingt den Build). Kein Push-Trigger (Nutzerwunsch).
-- Zeitplan wirkt erst, wenn die Datei auf `main` liegt (PR #1). Änderungen am
-  Workflow immer auf `main` **und** `eu-installer` halten.
-- Erster Lauf am 04.12.2026 erfolgreich (ca. 11 Min.): debootstrap, Release,
-  Smoke-Test der Werkzeuge im bwrap-Sandbox; AppImage ca. 401 MB. Noch nicht
-  getestet: Build mit echter ROM, Steam Deck.
-- Repo ist privat: Releases sieht nur, wer Zugriff hat. Actions-Minuten sind
-  begrenzt.
+- `.github/workflows/eu-nightly.yml` baut `eu-installer` (AppImage, tar.gz,
+  SHA256SUMS).
+- Jeder Build hat einen eigenen Tag, weil RecompLauncher Updates am Tag erkennt.
+  - Nightly: `nightly-<Datum>-<Commit>`, Pre-Release, die letzten 5 bleiben.
+    1x pro Nacht (02:23 UTC), nur wenn sich seit dem letzten Release mehr als
+    `*.md` und `.github/` geändert hat. Kein Push-Trigger (Nutzerwunsch).
+  - Stabil: "Run workflow" mit Version `0.1.0`, normales Release `v0.1.0`.
+    Erst vergeben, wenn Bau und Spiel auf dem Steam Deck funktionieren.
+- Das alte rollende Release `nightly` wird beim ersten neuen Nightly gelöscht.
+- Zeitplan und "Run workflow" wirken erst, wenn die Datei auf `main` liegt
+  (PR #1). Änderungen am Workflow immer auf `main` **und** `eu-installer` halten.
+- Erster Lauf (alte Fassung) am 04.12.2026 erfolgreich, ca. 11 Min., AppImage
+  ca. 401 MB. Neue Fassung: Prüf-, Veröffentlichungs- und Aufräumschritt lokal
+  getestet (Veröffentlichung mit Attrappe für `gh`), noch kein Lauf auf GitHub.
+  Nicht getestet: Build mit echter ROM, Steam Deck, RecompLauncher-Update.
+- Repo ist privat, soll später öffentlich werden. Vorher: Weitergabe des Rootfs
+  klären (siehe unten).
 
 ## Als Nächstes
 
-0. **Release holen:** Pre-Release `nightly` auf GitHub (oder selbst bauen:
+0. **Release holen:** neuestes `nightly-*` auf GitHub (oder selbst bauen:
    `bash eu/launcher/make_release.sh 0.1.0`).
 1. **Auf dem Steam Deck testen** (Desktop-Modus): AppImage starten, EU-ROM
    wählen. Log: `~/.local/share/pw64eu-recomp/build.log`.
