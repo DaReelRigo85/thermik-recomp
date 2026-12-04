@@ -1,6 +1,6 @@
 # GEMINI.md: Übergabe für Antigravity / Gemini
 
-Stand: 04.12.2026, Branch `eu-installer`. Erstellt von Claude.
+Stand: 04.12.2026. Erstellt von Claude.
 
 ## Ziel
 
@@ -14,10 +14,70 @@ EU-ROM, gebaut wird auf seinem Rechner. Linux/Steam Deck zuerst, Windows später
 - Antworten und Notizen auf Deutsch.
 - Tokens sparen: nur betroffene Dateien lesen, vorhandene `eu/`-Skripte aufrufen
   statt neu schreiben, nach jedem Paket ein Commit und kurzer Stopp.
+- Entwickelt wird auf `nightly` oder einem Feature-Branch. Nach `main` kommt nur,
+  was auf dem Steam Deck funktioniert: jeder Push dorthin mit Codeänderung
+  veröffentlicht ein stabiles Release.
 - Nie committen oder in Releases packen: ROMs, ELF, `RecompiledFuncs/`,
   `RecompiledPatches/`, `eu/work/`, fertige Builds mit Spielcode.
 - EU-Änderungen bleiben unter `eu/`, damit US-Updates konfliktfrei bleiben
   (siehe `eu/README.md`).
+
+## Branches
+
+| Branch | Inhalt | Release |
+|---|---|---|
+| `main` (Standard) | stabiler Stand | bei jeder Codeänderung `v0.1.0`, `v0.1.1`, ... |
+| `nightly` | Entwicklungsstand: Multiplayer, GFX und Installer zusammen | höchstens 1x pro Nacht, Pre-Release |
+| `eu-splitscreen-poc` | Feature-Branch Splitscreen und Online-Multiplayer | keins |
+| `eu-gfx-modern` | Feature-Branch Grafik | keins |
+
+`nightly` ist aus `eu-installer` plus `main` entstanden. `eu-installer`,
+`ci/eu-nightly` und `ci/release-names` sind damit überflüssig.
+
+Ablauf:
+
+1. Auf `nightly` arbeiten. Wer in einem Feature-Branch arbeitet, merged vorher
+   `nightly` hinein (beide hängen zurück) und danach den Branch nach `nightly`.
+2. Nightly auf dem Steam Deck testen.
+3. `nightly` nach `main` mergen und pushen: Das stabile Release entsteht von selbst.
+4. Direkte Korrekturen auf `main` sofort wieder nach `nightly` mergen.
+
+## Releases (`.github/workflows/eu-release.yml`)
+
+- **Stabil:** Push auf `main`, wenn sich seit dem höchsten `v*`-Tag mehr als
+  `*.md` und `.github/` geändert hat. Patchnummer zählt hoch, Start `v0.1.0`.
+  Neue Minor-/Major-Version: "Run workflow", channel `stable`, Version angeben.
+- **Nightly:** Zeitplan 02:23 UTC aus `nightly`, nur bei solchen Änderungen seit
+  dem letzten Nightly. Tag `nightly-<Datum>-<Commit>`, die letzten 5 bleiben.
+  Von Hand: "Run workflow", channel `nightly` (`force` baut ohne Änderung).
+- Zeitplan und "Run workflow" nutzen die Datei auf `main`. Workflow-Änderungen
+  immer auf `main` **und** `nightly` halten.
+- Jeder Build hat einen eigenen Tag, weil RecompLauncher Updates am Tag erkennt.
+- Dateinamen enthalten nur Version bzw. Datum, weder Commit noch Kanalnamen.
+  Dadurch bleibt es beim Hinzufügen von Hand ein Bibliothekseintrag, den man
+  zwischen stabil und Nightly wechseln kann.
+- Prüfschritt (Version, Änderungen, Fehlerfälle) lokal mit Attrappe für `gh`
+  getestet. Veröffentlichen und Aufräumen unverändert übernommen.
+- Die interne Version in `eu/CMakeLists.txt` (0.1.1) ist nicht an den Tag gekoppelt.
+
+## RecompLauncher: Updates und Kanalwahl
+
+Aus dem Quellcode und der Doku des Launchers gelesen (Stand 04.12.2026), im
+Launcher selbst nicht ausprobiert:
+
+- Ein von Hand hinzugefügtes AppImage wird **einmalig in den Spielordner
+  entpackt**. Die Datei zu ersetzen ändert nichts. Neues AppImage über
+  "Bring Your Recomps" erneut hinzufügen; gleicher Name bis auf Version/Datum
+  aktualisiert den Eintrag. Einträge aus den alten Namen mit Commit-Kennung
+  gelten als anderes Spiel.
+- Kanalwahl ohne eigenen Code: Spiel per **GitHub-Link** hinzufügen. Auf der
+  Spielseite lassen sich unter "Updates" einzelne Releases wählen. Wer auf einem
+  Pre-Release ist, bekommt das neueste Release überhaupt, sonst nur stabile.
+  Dafür muss das Repo **öffentlich** sein (der Launcher fragt GitHub ohne
+  Anmeldung).
+- Ein Kanalschalter im Setup, der selbst etwas nachlädt und sich ersetzt, wäre
+  ein Selbst-Update; das untersagen die Vorgaben des Launchers.
+- Jeder Versionswechsel löst `prepare` und damit einen Neubau aus.
 
 ## Erledigt (Paket 1)
 
@@ -85,31 +145,11 @@ EU-ROM, gebaut wird auf seinem Rechner. Linux/Steam Deck zuerst, Windows später
   Build mit echter ROM, Steam Deck, RecompLauncher (insbesondere als Flatpak,
   verschachtelte Sandbox), zenity-Fenster.
 
-## Erledigt (Release-Pipeline)
+## Erledigt (Release-Pipeline, erste Fassung)
 
-- `.github/workflows/eu-nightly.yml` baut `eu-installer` (AppImage, tar.gz,
-  SHA256SUMS).
-- Jeder Build hat einen eigenen Tag, weil RecompLauncher Updates am Tag erkennt.
-- Dateinamen enthalten nur Datum bzw. Version, nie den Commit: Von Hand
-  hinzugefügte AppImages erkennt RecompLauncher sonst als neues Spiel.
-- Ein von Hand ersetztes AppImage (Tag "own") löst im Launcher vermutlich keinen
-  Neubau aus (aus dem Quellcode gelesen). `PW64EU --play` zeigt deshalb bei
-  abweichender build_id einen Hinweis (kdialog/zenity, max. 60 s) und startet
-  dann den alten Bau. Mit Attrappen getestet, nicht auf dem Deck.
-  - Nightly: `nightly-<Datum>-<Commit>`, Pre-Release, die letzten 5 bleiben.
-    1x pro Nacht (02:23 UTC), nur wenn sich seit dem letzten Release mehr als
-    `*.md` und `.github/` geändert hat. Kein Push-Trigger (Nutzerwunsch).
-  - Stabil: "Run workflow" mit Version `0.1.0`, normales Release `v0.1.0`.
-    Erst vergeben, wenn Bau und Spiel auf dem Steam Deck funktionieren.
-- Das alte rollende Release `nightly` wird beim ersten neuen Nightly gelöscht.
-- Zeitplan und "Run workflow" wirken erst, wenn die Datei auf `main` liegt
-  (PR #1). Änderungen am Workflow immer auf `main` **und** `eu-installer` halten.
-- Erster Lauf (alte Fassung) am 04.12.2026 erfolgreich, ca. 11 Min., AppImage
-  ca. 401 MB. Neue Fassung: Prüf-, Veröffentlichungs- und Aufräumschritt lokal
-  getestet (Veröffentlichung mit Attrappe für `gh`), noch kein Lauf auf GitHub.
-  Nicht getestet: Build mit echter ROM, Steam Deck, RecompLauncher-Update.
-- Repo ist privat, soll später öffentlich werden. Vorher: Weitergabe des Rootfs
-  klären (siehe unten).
+- Abgelöst durch `eu-release.yml` (siehe oben).
+- `PW64EU --play` zeigt bei abweichender build_id einen Hinweis (kdialog/zenity,
+  max. 60 s) und startet dann den alten Bau. Mit Attrappen getestet.
 
 ## Erledigt (Fix: Leerzeichen im Pfad)
 
@@ -122,14 +162,16 @@ EU-ROM, gebaut wird auf seinem Rechner. Linux/Steam Deck zuerst, Windows später
 - Geprüft: mit dem Rootfs aus dem Release unter `/pw64data` alle 706 Schritte der
   Bibliotheken gebaut (ohne ROM); Sandbox-Aufruf mit Attrappe statt `bwrap`.
   **Nicht getestet:** Hauptprogramm bauen/linken, echtes `bwrap`, Steam Deck.
+- Nachtrag: Der Nutzer meldet am 04.12.2026, dass es jetzt geht. Er hat dafür
+  `PW64EU` und `submodules.json` aus dem neuen AppImage in den vorhandenen
+  Spielordner kopiert.
 
 ## Als Nächstes
 
-0. **Release holen:** neuestes `nightly-*` auf GitHub (oder selbst bauen:
-   `bash eu/launcher/make_release.sh 0.1.0`).
-1. **Auf dem Steam Deck testen** (Desktop-Modus): AppImage starten, EU-ROM
-   wählen. Log: `~/.local/share/pw64eu-recomp/build.log`.
-   Danach im RecompLauncher (Developer tools, "Add a build").
+0. Alte Branches, Releases und Tags entfernen, falls noch vorhanden.
+1. Nach `v0.1.0`: Release auf dem Steam Deck einmal frisch einrichten (die
+   Sandbox wurde bisher nur über die kopierte Datei genutzt), Spiel, Online und
+   Grafikumschaltung prüfen.
 2. In `recomplauncher.json` noch `saves` ergänzen.
 3. Vor Veröffentlichung: Weitergabe des Rootfs prüfen (Ubuntu-Pakete u. a. unter
    GPL; Copyright-Dateien bleiben enthalten, Paketliste in

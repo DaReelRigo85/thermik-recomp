@@ -1,42 +1,54 @@
 # Builds of the EU installer (Linux / Steam Deck). Needs no ROM: a release
 # holds only sources and build tools.
 #
-# Nightly: once per night, only if something other than documentation or CI
-#   files changed since the last release. Pre-release, tag
-#   nightly-<date>-<commit>. The last 5 are kept.
-# Stable: "Run workflow" with a version like 0.1.0. Normal release, tag v0.1.0.
+# Stable: every push to main with a change other than documentation or CI files
+#   builds a normal release, tag v<version>. The first one is v0.1.0, then the
+#   patch number counts up. For a new minor or major version: "Run workflow",
+#   channel stable, with that version.
+# Nightly: once per night from the branch nightly, only if it has such a change
+#   since the last nightly. Pre-release, tag nightly-<date>-<commit>. The last 5
+#   are kept.
 #
 # Every build has its own tag, because RecompLauncher finds updates by the tag.
 # File names carry only the date or version: for an AppImage added by hand,
 # RecompLauncher sees a newer one as the same game only if the names match
-# apart from such parts. So no commit id in the file name.
+# apart from such parts. So no commit id and no channel word in the file name:
+# one library entry can be switched between stable and nightly.
 # The schedule and the "Run workflow" button only work from the copy of this
-# file on the default branch. It builds the branch eu-installer.
+# file on main. Keep it the same on main and nightly.
 name: EU installer release
 
 on:
+  push:
+    branches: [main]
   schedule:
-    - cron: '23 2 * * *'   # 02:23 UTC
+    - cron: '23 2 * * *'   # 02:23 UTC, builds nightly
   workflow_dispatch:
     inputs:
+      channel:
+        description: What to build (stable = main, nightly = branch nightly)
+        type: choice
+        options: [nightly, stable]
+        default: nightly
       version:
-        description: Stable version, e.g. 0.1.0 (empty = nightly)
+        description: Stable only, e.g. 0.2.0 (empty = next patch number)
         type: string
         required: false
       force:
-        description: Build a nightly even without changes
+        description: Build even without changes
         type: boolean
         default: false
 
 permissions:
   contents: write
 
+# One run per channel at a time, so two stable builds never pick the same number.
 concurrency:
-  group: eu-nightly
+  group: eu-release-${{ github.event_name == 'push' && 'stable' || inputs.channel || 'nightly' }}
   cancel-in-progress: false
 
 env:
-  BRANCH: eu-installer
+  CHANNEL: ${{ github.event_name == 'push' && 'stable' || inputs.channel || 'nightly' }}
   KEEP_NIGHTLIES: 5
 
 jobs:
@@ -46,7 +58,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ env.BRANCH }}
+          ref: ${{ (github.event_name == 'push' || inputs.channel == 'stable') && 'main' || 'nightly' }}
 
       - name: Version and changes
         id: check
@@ -57,34 +69,53 @@ jobs:
         run: |
           head="$(git rev-parse HEAD)"
           build=true
-          if [ -n "$VERSION_INPUT" ]; then
-              number="${VERSION_INPUT#v}"
-              if ! [[ "$number" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-                  echo "::error::The version must look like 0.1.0"
-                  exit 1
+          if [ "$CHANNEL" = stable ]; then
+              branch=main
+              prerelease=false
+              # The highest v<x>.<y>.<z> tag. Tags, not releases: a deleted
+              # release leaves its tag, and the number stays used.
+              tags="$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v" --jq '.[].ref')"
+              last="$(sed -n 's#^refs/tags/\(v[0-9]*\.[0-9]*\.[0-9]*\)$#\1#p' <<< "$tags" | sort -V | tail -n1)"
+              if [ -n "$VERSION_INPUT" ]; then
+                  number="${VERSION_INPUT#v}"
+                  if ! [[ "$number" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+                      echo "::error::The version must look like 0.2.0"
+                      exit 1
+                  fi
+              elif [ -n "$last" ]; then
+                  number="${last#v}"
+                  number="${number%.*}.$(( ${number##*.} + 1 ))"
+              else
+                  number=0.1.0
               fi
               tag="v$number"
               file="$tag"
-              prerelease=false
-              if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" > /dev/null 2>&1; then
+              if grep -qx "refs/tags/$tag" <<< "$tags"; then
                   echo "::error::$tag exists already. Use a new version number."
                   exit 1
               fi
           else
+              branch=nightly
+              prerelease=true
+              if [ -n "$VERSION_INPUT" ]; then
+                  echo "::error::A version belongs to a stable build. Choose the channel stable."
+                  exit 1
+              fi
               file="$(date -u +%Y%m%d)"
               tag="nightly-$file-${head::7}"
-              prerelease=true
               last="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq \
-                  '[.[] | select((.draft | not) and (.tag_name | test("^(v[0-9]|nightly-)")))] | sort_by(.published_at) | last | .tag_name // empty')" || last=""
-              if [ "$FORCE" != true ] && [ -n "$last" ]; then
-                  if files="$(gh api "repos/$GITHUB_REPOSITORY/compare/$last...$head" --jq '.files[].filename')"; then
-                      grep -qvE '\.md$|^\.github/|^$' <<< "$files" || build=false
-                  fi
-              fi
-              [ "$build" = true ] || echo "Nothing to build since $last." >> "$GITHUB_STEP_SUMMARY"
+                  '[.[] | select((.draft | not) and (.tag_name | startswith("nightly-")))] | sort_by(.published_at) | last | .tag_name // empty')"
           fi
+          # A version typed in by hand is always built.
+          if [ "$FORCE" != true ] && [ -z "$VERSION_INPUT" ] && [ -n "$last" ]; then
+              if files="$(gh api "repos/$GITHUB_REPOSITORY/compare/$last...$head" --jq '.files[].filename')"; then
+                  grep -qvE '\.md$|^\.github/|^$' <<< "$files" || build=false
+              fi
+          fi
+          [ "$build" = true ] || echo "Nothing to build since $last." >> "$GITHUB_STEP_SUMMARY"
           {
               echo "build=$build"
+              echo "branch=$branch"
               echo "sha=$head"
               echo "tag=$tag"
               echo "file=$file"
@@ -145,6 +176,7 @@ jobs:
           SHA: ${{ steps.check.outputs.sha }}
           PRERELEASE: ${{ steps.check.outputs.prerelease }}
           FILE: ${{ steps.check.outputs.file }}
+          BRANCH: ${{ steps.check.outputs.branch }}
         run: |
           cd eu/dist/release
           files=(pilotwings64-eu-recomp-"$FILE"-linux-x86_64.AppImage
@@ -171,8 +203,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # The single rolling release "nightly" of the first pipeline version.
-          gh release delete nightly -R "$GITHUB_REPOSITORY" --cleanup-tag --yes 2> /dev/null || true
           old="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq \
               "[.[] | select(.prerelease and (.tag_name | startswith(\"nightly-\")))] | sort_by(.published_at) | reverse | .[$KEEP_NIGHTLIES:] | .[].tag_name")"
           for tag in $old; do
