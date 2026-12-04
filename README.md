@@ -279,9 +279,8 @@ pull requests against `nightly`. Never commit ROMs or anything generated from
 them; see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 More documentation: [building](docs/BUILDING.md),
-[how the port works](docs/PORTING.md),
-[game internals](docs/GAME-INTERNALS.md) (all written for the US base) and the
-[EU notes in German](eu/ANLEITUNG.md).
+[how the port works](docs/PORTING.md) and
+[game internals](docs/GAME-INTERNALS.md), all written for the US base.
 
 ## Origins and credits
 
@@ -325,8 +324,10 @@ and tested by Daniel Gomes Vieira.
 
 ## License and legal
 
-- **Source code:** [MIT](LICENSE), including the additions made here. Parts
-  taken from other projects keep their own copyright notices.
+- **Source code:** [MIT](LICENSE).
+  © 2026 DaReelRigo85 (European version and additions) and © 2026 Pilotwings 64:
+  Recompiled contributors (base port). Parts taken from other projects keep
+  their own copyright notices.
 - **A built game** links N64ModernRuntime (GPL-3.0). A distributed executable
   would therefore be a GPL-3.0 combined work. It also contains the game's code,
   so do not share your build.

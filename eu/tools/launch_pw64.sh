@@ -3,7 +3,7 @@
 # Quelle: SMB-Share (oder lokaler Mount) mit Kanal-Umschaltung (stable / nightly / gfx)
 #
 # Funktion:
-#   1. Waehlt den Kanal: "stable" (main), "nightly" (z.B. eu-splitscreen-poc) oder "gfx" (eu-gfx-modern).
+#   1. Waehlt den Kanal: "stable" (main), "nightly" (Entwicklungsstand) oder "gfx" (eu-gfx-modern).
 #   2. Prueft beim Start (mit kurzem Timeout), ob im jeweiligen Kanal-Ordner auf
 #      dem SMB-Share (stable/, nightly/ bzw. gfx/) ein neueres AppImage liegt, und
 #      aktualisiert atomar.
@@ -16,7 +16,14 @@
 # Einrichtung auf dem Steam Deck:
 #   1. Diese Datei nach ~/Applications/launch_pw64.sh kopieren und ausfuehrbar machen:
 #        chmod +x ~/Applications/launch_pw64.sh
-#   2. SMB-Zugangsdaten (wie bisher) in ~/.config/pw64-smb.creds (chmod 600).
+#   2. Eigene Werte in ~/.config/pw64-sync.conf eintragen (sie gehoeren nicht ins
+#      Repository):
+#        SMB_HOST="<hostname-oder-ip>"
+#        SMB_SHARE="<freigabe>"
+#        SMB_SUBDIR="<ordner/in/der/freigabe>"
+#      Fuer einen lokalen Mount stattdessen SYNC_MODE="mount" und MOUNT_DIR="<pfad>".
+#      SMB-Zugangsdaten in ~/.config/pw64-smb.creds (chmod 600).
+#      Ohne diese Datei startet das Skript nur das lokale AppImage.
 #   3. Kanal-Auswahl in Steam:
 #        - Standard: "stable" (oder ueber ~/.config/pw64-channel aenderbar)
 #        - Zweiter Steam-Eintrag oder Startoptionen:  --nightly / --gfx
@@ -30,21 +37,27 @@ set -uo pipefail
 # =============================================================================
 #  Konfiguration
 # =============================================================================
+# Eigene Einstellungen (Shell-Syntax), siehe Kopf dieser Datei
+CONFIG_FILE="${PW64_SYNC_CONFIG:-$HOME/.config/pw64-sync.conf}"
+if [ -r "$CONFIG_FILE" ]; then
+    . "$CONFIG_FILE"
+fi
+
 # Sync-Modus: "smb" (direkt per smbclient) oder "mount" (lokaler Mount)
-SYNC_MODE="${PW64_SYNC_MODE:-smb}"
+SYNC_MODE="${PW64_SYNC_MODE:-${SYNC_MODE:-smb}}"
 
 # Standard-Kanal ("stable" oder "nightly")
 DEFAULT_CHANNEL="stable"
 CHANNEL_FILE="${PW64_CHANNEL_FILE:-$HOME/.config/pw64-channel}"
 
 # --- Einstellungen fuer SYNC_MODE="smb" ---
-SMB_HOST="TRUENAS"                              # IP oder Hostname des SMB-Servers
-SMB_SHARE="antigravity"                         # Freigabename (ohne fuehrende //)
-SMB_SUBDIR="workspaces/Pilotwings64/eu-recomp"  # Basis-Unterordner im Share (enthaelt stable/, nightly/, gfx/, logs/)
+SMB_HOST="${SMB_HOST:-}"                        # IP oder Hostname des SMB-Servers
+SMB_SHARE="${SMB_SHARE:-}"                      # Freigabename (ohne fuehrende //)
+SMB_SUBDIR="${SMB_SUBDIR:-}"                    # Basisordner im Share (stable/, nightly/, gfx/, logs/)
 CREDS_FILE="$HOME/.config/pw64-smb.creds"       # Datei mit username/password (chmod 600)
 
 # --- Einstellungen fuer SYNC_MODE="mount" ---
-MOUNT_DIR="${PW64_MOUNT_DIR:-/mnt/smb/Pilotwings64/eu-recomp}"
+MOUNT_DIR="${PW64_MOUNT_DIR:-${MOUNT_DIR:-}}"
 
 # --- Lokale Pfade auf dem Steam Deck ---
 LOCAL_DIR="$HOME/Applications"
@@ -201,7 +214,7 @@ is_smb_reachable() {
     if tcp445_ok "$SMB_ACTIVE_HOST"; then
         return 0
     fi
-    # Fallback 1: mDNS (.local) - auf TrueNAS standardmaessig aktiv
+    # Fallback 1: mDNS (.local) - auf vielen NAS-Systemen aktiv
     if [[ "$SMB_HOST" != *.* ]] && tcp445_ok "${SMB_HOST}.local"; then
         SMB_ACTIVE_HOST="${SMB_HOST}.local"
         log "INFO: Hostname ueber mDNS aufgeloest: $SMB_ACTIVE_HOST"
@@ -599,12 +612,19 @@ upload_logs_mount() {
 : > "$SYNC_LOG"
 log "=== Pilotwings64 Launcher Start (mode=$SYNC_MODE, channel=$CHANNEL) ==="
 
+if { [ "$SYNC_MODE" = "smb" ] && { [ -z "$SMB_HOST" ] || [ -z "$SMB_SHARE" ]; }; } ||
+   { [ "$SYNC_MODE" = "mount" ] && [ -z "$MOUNT_DIR" ]; }; then
+    log "INFO: Sync nicht eingerichtet ($CONFIG_FILE) - starte lokal."
+    SYNC_MODE="none"
+fi
+
 if [ "$OFFLINE_MODE" = "1" ]; then
     log "INFO: Offline-Modus aktiv (--offline) - ueberspringe Sync."
 else
     case "$SYNC_MODE" in
         smb)   sync_from_smb; sync_mods_smb ;;
         mount) sync_from_mount; sync_mods_mount ;;
+        none)  ;;
         *)     log "WARN: Unbekannter SYNC_MODE='$SYNC_MODE' - ueberspringe Sync." ;;
     esac
 fi

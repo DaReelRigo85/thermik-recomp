@@ -12,6 +12,10 @@ EU-ROM, gebaut wird auf seinem Rechner. Linux/Steam Deck zuerst, Windows später
 ## Regeln
 
 - Antworten und Notizen auf Deutsch.
+- Das Repo soll öffentlich werden: keine privaten Daten committen (Klarnamen,
+  lokale Pfade mit Benutzernamen, Rechnernamen, IPs, Freigaben, Zugangsdaten).
+  Eigene Sync-Werte für `eu/tools/launch_pw64.sh` stehen in
+  `~/.config/pw64-sync.conf`.
 - Tokens sparen: nur betroffene Dateien lesen, vorhandene `eu/`-Skripte aufrufen
   statt neu schreiben, nach jedem Paket ein Commit und kurzer Stopp.
 - Entwickelt wird auf `nightly` oder einem Feature-Branch. Nach `main` kommt nur,
@@ -172,11 +176,11 @@ Launcher selbst nicht ausprobiert:
 
 ## Als Nächstes
 
-0. `v0.1.0` wurde am 04.12.2026 erfolgreich gebaut (samt Sandbox-Prüfung auf
-   GitHub). Noch von Hand zu löschen (aus der Cloud-Umgebung gesperrt): die
-   Branches `eu-installer`, `ci/eu-nightly`, `ci/release-names` und die Tags
-   `nightly-20261204-197ba24`, `-e6386b4`, `-e727b7f`. Das Release
-   `nightly-20261204-5026a92` bleibt, bis neuere Nightlies es ablösen.
+0. Vor dem Öffentlichmachen: Ältere Stände (Releases `v0.1.0` und
+   `nightly-20261204-5026a92`, alle Tags `nightly-20261204-*`, die Branches
+   `eu-installer`, `ci/eu-nightly`, `ci/release-names` und der Git-Verlauf)
+   enthalten noch die entfernte Anleitung und die alten Sync-Werte. Löschen bzw.
+   Verlauf bereinigen; Entscheidung beim Projektinhaber.
 1. Nach `v0.1.0`: Release auf dem Steam Deck einmal frisch einrichten (die
    Sandbox wurde bisher nur über die kopierte Datei genutzt), Spiel, Online und
    Grafikumschaltung prüfen.
