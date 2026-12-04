@@ -182,6 +182,19 @@ Launcher selbst nicht ausprobiert:
   `Thermic64` und `submodules.json` aus dem neuen AppImage in den vorhandenen
   Spielordner kopiert.
 
+## Paket 4: Windows zum Testen (Branch `eu-windows`, von `nightly`)
+
+| Was | Warum |
+|---|---|
+| `eu/tools/build_windows_eu.ps1` + `eu/tools/generate_eu_wsl.sh` | Wie beim US-Port: Erzeugen aus der ROM in WSL, Programm mit clang-cl unter Windows. WSL arbeitet in einer Kopie unter `~/.cache/thermic64-win` |
+| `eu/CMakeLists.txt`: Windows-Zweige (SDL2 von RT64, dxc.exe, DLL-Kopie, dbghelp, ws2_32, `src/crash_handler.cpp`) | Nach dem Vorbild von `CMakeLists.txt` |
+| `eu/src/online_host.cpp`: Winsock | Online-Multiplayer auch unter Windows |
+| `eu-windows-check.yml` + `eu/tools/ci/make_stubs.py` | Kompiliertest auf Windows ohne ROM, ohne Linken |
+| Anleitung `eu/WINDOWS.md` | |
+
+Offen: Build mit echter ROM und Spieltest unter Windows; Windows-Release und
+RecompLauncher-Variante (ohne WSL) gibt es nicht.
+
 ## Als Nächstes
 
 0. Vor dem Öffentlichmachen: Ältere Stände (Releases `v0.1.0` und

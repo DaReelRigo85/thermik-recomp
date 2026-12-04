@@ -1,0 +1,46 @@
+# Windows-Build (zum Testen)
+
+Gebaut wird auf dem eigenen Rechner aus der eigenen EU-ROM. Alles, was aus der
+ROM erzeugt wird, entsteht in WSL; das Programm selbst baut Windows.
+**Noch nicht mit ROM unter Windows gebaut oder gespielt.**
+
+## Einmalig einrichten (PowerShell)
+
+```powershell
+winget install --id Git.Git
+winget install --id Kitware.CMake
+winget install --id Ninja-build.Ninja
+winget install --id LLVM.LLVM
+winget install --id Python.Python.3.12
+winget install --id Microsoft.VisualStudio.2022.BuildTools `
+    --override "--quiet --wait --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+wsl --install -d Ubuntu-24.04
+```
+
+Danach PowerShell neu öffnen. In Ubuntu:
+
+```bash
+sudo apt update && sudo apt install -y build-essential cmake ninja-build git rsync \
+    binutils-mips-linux-gnu python3 python3-venv python3-pip clang lld
+```
+
+## Holen und bauen
+
+In einen Pfad ohne Leerzeichen klonen:
+
+```powershell
+git clone --recurse-submodules -c core.autocrlf=false -b eu-windows https://github.com/DaReelRigo85/thermik-recomp
+cd thermik-recomp
+powershell -ExecutionPolicy Bypass -File eu\tools\build_windows_eu.ps1 -Rom "C:\Pfad\Pilotwings 64 (Europe).z64"
+.\eu\build-windows\Thermic64Recomp.exe
+```
+
+- Im Launcher die EU-ROM wählen.
+- Einstellungen, Spielstände und Log: `%LOCALAPPDATA%\Thermic64Recomp`.
+- Eigenes Relay: Tab `Online` oder Umgebungsvariable `THERMIC64_ONLINE_RELAY`.
+- Nach Code-Änderungen reicht der Aufruf ohne `-Rom`. Nach Änderungen an
+  `eu\patches` oder `eu\recomp` wieder mit `-Rom`.
+- Wird der Build wegen Speichermangel abgebrochen: `-Jobs 4` anhängen.
+
+Die `.exe` enthält rekompilierten Spielcode: nur selbst nutzen, nicht
+weitergeben. Releases und RecompLauncher-Paket gibt es für Windows noch nicht.

@@ -24,6 +24,10 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     message(WARNING "Building with GCC; Clang is strongly recommended for N64Recomp output.")
 endif()
 
+if(MSVC)
+    add_compile_options(/utf-8)
+endif()
+
 get_filename_component(PW64_ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
 set(PW64_LIB_DIR "${PW64_ROOT_DIR}/lib")
 set(PW64_EU_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -54,9 +58,17 @@ if(PW64_WITH_FRONTEND)
     else()
         set(PW64_DXC_ARCH x64)
     endif()
-    set(DXC "${CMAKE_COMMAND}" -E env
-        "LD_LIBRARY_PATH=${PW64_RT64_DIR}/src/contrib/dxc/lib/${PW64_DXC_ARCH}"
-        "${PW64_RT64_DIR}/src/contrib/dxc/bin/${PW64_DXC_ARCH}/dxc-linux")
+    if(WIN32)
+        # As in ../CMakeLists.txt: RecompFrontend takes SDL2 from the copy RT64
+        # vendors, and that SDL 2.26 needs the prefetch guard with current Clang.
+        set(sdl2_SOURCE_DIR "${PW64_RT64_DIR}/src/contrib/mupen64plus-win32-deps/SDL2-2.26.3")
+        add_compile_definitions(__PRFCHWINTRIN_H)
+        set(DXC "${PW64_RT64_DIR}/src/contrib/dxc/bin/x64/dxc.exe")
+    else()
+        set(DXC "${CMAKE_COMMAND}" -E env
+            "LD_LIBRARY_PATH=${PW64_RT64_DIR}/src/contrib/dxc/lib/${PW64_DXC_ARCH}"
+            "${PW64_RT64_DIR}/src/contrib/dxc/bin/${PW64_DXC_ARCH}/dxc-linux")
+    endif()
     set(DXC_COMMON_OPTS "-I${PW64_RT64_DIR}/src")
     set(DXC_DXIL_OPTS "-Wno-ignored-attributes")
     set(DXC_SPV_OPTS "-spirv" "-fspv-target-env=vulkan1.0" "-fvk-use-dx-layout")
@@ -216,8 +228,13 @@ if(PW64_WITH_RECOMPILED)
     if(EXISTS "${PW64_RSP_SOURCE}")
         list(APPEND PW64_RECOMPILED_SOURCES "${PW64_RSP_SOURCE}")
         if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|i.86)$")
-            set_source_files_properties("${PW64_RSP_SOURCE}" PROPERTIES
-                COMPILE_OPTIONS "-mssse3;-msse4.1")
+            if(MSVC)
+                set_source_files_properties("${PW64_RSP_SOURCE}" PROPERTIES
+                    COMPILE_OPTIONS "/clang:-mssse3;/clang:-msse4.1")
+            else()
+                set_source_files_properties("${PW64_RSP_SOURCE}" PROPERTIES
+                    COMPILE_OPTIONS "-mssse3;-msse4.1")
+            endif()
         endif()
     endif()
 
@@ -230,16 +247,27 @@ if(PW64_WITH_RECOMPILED)
         "${PW64_LIB_DIR}/N64ModernRuntime/ultramodern/include"
         "${PW64_LIB_DIR}/N64ModernRuntime/thirdparty/sse2neon"
         "${PW64_EU_DIR}/RecompiledFuncs")
-    target_compile_options(pw64_recompiled PRIVATE -fno-strict-aliasing -fwrapv -w)
+    if(MSVC)
+        target_compile_options(pw64_recompiled PRIVATE /w)
+    else()
+        target_compile_options(pw64_recompiled PRIVATE -fno-strict-aliasing -fwrapv -w)
+    endif()
 endif()
 
 # ---------------------------------------------------------------------------
 #  Executable
 # ---------------------------------------------------------------------------
+# Upstream's crash handler covers Windows only; eu/ has the Linux one.
+if(WIN32)
+    set(PW64_CRASH_SOURCE "${PW64_ROOT_DIR}/src/crash_handler.cpp")
+else()
+    set(PW64_CRASH_SOURCE "${PW64_EU_DIR}/src/crash_handler_linux.cpp")
+endif()
+
 set(PW64_SOURCES
     "${PW64_GEN_SRC}/main.cpp"
     "${PW64_GEN_SRC}/rom.cpp"
-    "${PW64_EU_DIR}/src/crash_handler_linux.cpp")
+    "${PW64_CRASH_SOURCE}")
 
 if(PW64_WITH_RUNTIME AND PW64_WITH_RECOMPILED)
     list(APPEND PW64_SOURCES
@@ -260,8 +288,12 @@ if(PW64_WITH_RUNTIME AND PW64_WITH_RECOMPILED)
             message(FATAL_ERROR "eu/RecompiledPatches/ is missing. Run eu/tools/build_patches_eu.py first, or pass -DPW64_WITH_PATCHES=OFF.")
         endif()
         list(APPEND PW64_SOURCES "${PW64_PATCH_C}" "${PW64_PATCH_BIN_C}")
-        set_source_files_properties("${PW64_PATCH_C}" PROPERTIES
-            COMPILE_OPTIONS "-fno-strict-aliasing;-fwrapv;-w")
+        if(MSVC)
+            set_source_files_properties("${PW64_PATCH_C}" PROPERTIES COMPILE_OPTIONS "/w")
+        else()
+            set_source_files_properties("${PW64_PATCH_C}" PROPERTIES
+                COMPILE_OPTIONS "-fno-strict-aliasing;-fwrapv;-w")
+        endif()
     endif()
 
     if(PW64_WITH_FRONTEND)
@@ -273,6 +305,13 @@ if(PW64_WITH_RUNTIME AND PW64_WITH_RECOMPILED)
 endif()
 
 include("${PW64_EU_DIR}/cmake/gfx_modern.cmake")
+
+if(WIN32)
+    enable_language(RC)
+    list(APPEND PW64_SOURCES "${PW64_ROOT_DIR}/src/app.rc")
+    set_source_files_properties("${PW64_ROOT_DIR}/src/app.rc" PROPERTIES
+        OBJECT_DEPENDS "${PW64_ROOT_DIR}/assets/AppIcon.ico")
+endif()
 
 add_executable(Thermic64Recomp ${PW64_SOURCES})
 if(UNIX AND NOT APPLE)
@@ -293,11 +332,13 @@ target_compile_definitions(Thermic64Recomp PRIVATE
     PW64_VERSION_MINOR=${PROJECT_VERSION_MINOR}
     PW64_VERSION_PATCH=${PROJECT_VERSION_PATCH})
 
-if(TARGET SDL2::SDL2)
-    target_link_libraries(Thermic64Recomp PRIVATE SDL2::SDL2)
-else()
-    target_include_directories(Thermic64Recomp PRIVATE ${SDL2_INCLUDE_DIRS})
-    target_link_libraries(Thermic64Recomp PRIVATE ${SDL2_LIBRARIES})
+if(NOT WIN32)
+    if(TARGET SDL2::SDL2)
+        target_link_libraries(Thermic64Recomp PRIVATE SDL2::SDL2)
+    else()
+        target_include_directories(Thermic64Recomp PRIVATE ${SDL2_INCLUDE_DIRS})
+        target_link_libraries(Thermic64Recomp PRIVATE ${SDL2_LIBRARIES})
+    endif()
 endif()
 
 if(PW64_WITH_RUNTIME)
@@ -320,6 +361,26 @@ if(PW64_WITH_RUNTIME)
         "${PW64_LIB_DIR}/N64ModernRuntime/librecomp/include"
         "${PW64_LIB_DIR}/N64ModernRuntime/ultramodern/include"
         "${PW64_EU_DIR}/RecompiledFuncs")
+endif()
+
+# Windows specifics, mirroring ../CMakeLists.txt (see there for the reasons),
+# plus Winsock for the online mode.
+if(PW64_WITH_RUNTIME AND WIN32)
+    set(PW64_SDL2_DIR "${PW64_LIB_DIR}/RT64/src/contrib/mupen64plus-win32-deps/SDL2-2.26.3")
+    target_compile_definitions(Thermic64Recomp PRIVATE NOMINMAX __PRFCHWINTRIN_H)
+    target_include_directories(Thermic64Recomp PRIVATE
+        "${PW64_SDL2_DIR}/include"
+        "${PW64_LIB_DIR}/RT64/src/contrib/dxc/inc")
+    target_link_directories(Thermic64Recomp PRIVATE "${PW64_SDL2_DIR}/lib/x64")
+    target_link_libraries(Thermic64Recomp PRIVATE dbghelp ws2_32)
+    target_link_options(Thermic64Recomp PRIVATE /ignore:4099)
+    add_custom_command(TARGET Thermic64Recomp POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${PW64_SDL2_DIR}/lib/x64/SDL2.dll"
+                "${PW64_LIB_DIR}/RT64/src/contrib/dxc/bin/x64/dxcompiler.dll"
+                "${PW64_LIB_DIR}/RT64/src/contrib/dxc/bin/x64/dxil.dll"
+                "$<TARGET_FILE_DIR:Thermic64Recomp>"
+        COMMENT "Copying SDL2, dxcompiler and dxil next to the executable")
 endif()
 
 if(PW64_WITH_FRONTEND)

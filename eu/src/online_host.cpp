@@ -1,7 +1,7 @@
 // Host-side Internet Online Multiplayer engine for Thermic64: Recompiled.
 //
-// Strictly isolated under eu/. Uses standard POSIX UDP sockets (zero extra
-// runtime dependencies, glibc <= 2.38 compatible) to communicate with
+// Strictly isolated under eu/. Uses plain UDP sockets (POSIX, or Winsock on
+// Windows; no extra runtime dependencies, glibc <= 2.38 compatible) to communicate with
 // eu/server/thermic64_relay.py using 6-character lobby codes (A-Z without I/O, 2-9).
 //
 // MIPS C patches call the extern "C" bridges via eu/recomp/eu_syms.ld (0x8F002020+):
@@ -22,12 +22,26 @@
 
 #include "pw64/online.h"
 
-#include <arpa/inet.h>
-#include <fcntl.h>
-#include <netdb.h>
-#include <netinet/in.h>
-#include <sys/socket.h>
-#include <unistd.h>
+#if defined(_WIN32)
+#   ifndef WIN32_LEAN_AND_MEAN
+#       define WIN32_LEAN_AND_MEAN
+#   endif
+#   ifndef NOMINMAX
+#       define NOMINMAX
+#   endif
+#   ifndef NOGDI
+#       define NOGDI
+#   endif
+#   include <winsock2.h>
+#   include <ws2tcpip.h>
+#else
+#   include <arpa/inet.h>
+#   include <fcntl.h>
+#   include <netdb.h>
+#   include <netinet/in.h>
+#   include <sys/socket.h>
+#   include <unistd.h>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -80,6 +94,74 @@ struct NetEvent {
 };
 
 using Clock = std::chrono::steady_clock;
+
+// The few socket calls that differ between POSIX and Winsock. A socket is held
+// as intptr_t with -1 meaning none: Winsock's SOCKET is pointer sized.
+constexpr intptr_t kNoSocket = -1;
+
+#if defined(_WIN32)
+bool net_startup() {
+    static const bool ok = []() {
+        WSADATA data{};
+        return WSAStartup(MAKEWORD(2, 2), &data) == 0;
+    }();
+    return ok;
+}
+
+intptr_t net_open_udp() {
+    if (!net_startup()) {
+        return kNoSocket;
+    }
+    SOCKET s = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (s == INVALID_SOCKET) {
+        return kNoSocket;
+    }
+    u_long non_blocking = 1;
+    ioctlsocket(s, FIONBIO, &non_blocking);
+    return static_cast<intptr_t>(s);
+}
+
+void net_close(intptr_t s) {
+    closesocket(static_cast<SOCKET>(s));
+}
+
+void net_send(intptr_t s, const uint8_t* data, size_t len, const sockaddr_in& to) {
+    ::sendto(static_cast<SOCKET>(s), reinterpret_cast<const char*>(data), static_cast<int>(len), 0,
+             reinterpret_cast<const sockaddr*>(&to), static_cast<int>(sizeof(to)));
+}
+
+int net_recv(intptr_t s, uint8_t* data, size_t len) {
+    return ::recv(static_cast<SOCKET>(s), reinterpret_cast<char*>(data), static_cast<int>(len), 0);
+}
+#else
+bool net_startup() {
+    return true;
+}
+
+intptr_t net_open_udp() {
+    int s = ::socket(AF_INET, SOCK_DGRAM, 0);
+    if (s < 0) {
+        return kNoSocket;
+    }
+    int flags = fcntl(s, F_GETFL, 0);
+    if (flags >= 0) {
+        fcntl(s, F_SETFL, flags | O_NONBLOCK);
+    }
+    return s;
+}
+
+void net_close(intptr_t s) {
+    ::close(static_cast<int>(s));
+}
+
+void net_send(intptr_t s, const uint8_t* data, size_t len, const sockaddr_in& to) {
+    ::sendto(static_cast<int>(s), data, len, 0, reinterpret_cast<const sockaddr*>(&to), sizeof(to));
+}
+
+int net_recv(intptr_t s, uint8_t* data, size_t len) {
+    return static_cast<int>(::recv(static_cast<int>(s), data, len, 0));
+}
+#endif
 
 uint32_t now_ms() {
     static const auto kStart = Clock::now();
@@ -254,15 +336,15 @@ public:
             worker_.join();
         }
         std::lock_guard<std::mutex> lk(mu_);
-        if (sock_ >= 0 && has_relay_addr_ && room_code_.size() == kCodeLen) {
+        if (sock_ != kNoSocket && has_relay_addr_ && room_code_.size() == kCodeLen) {
             uint8_t pkt[8 + kCodeLen];
             pack_header(pkt, PKT_LEAVE);
             std::memcpy(pkt + 8, room_code_.data(), kCodeLen);
-            sendto(sock_, pkt, sizeof(pkt), 0, reinterpret_cast<const sockaddr*>(&relay_sockaddr_), sizeof(relay_sockaddr_));
+            net_send(sock_, pkt, sizeof(pkt), relay_sockaddr_);
         }
-        if (sock_ >= 0) {
-            close(sock_);
-            sock_ = -1;
+        if (sock_ != kNoSocket) {
+            net_close(sock_);
+            sock_ = kNoSocket;
         }
         role_.store(static_cast<uint32_t>(Role::Offline));
         state_.store(static_cast<uint32_t>(State::Idle));
@@ -287,7 +369,7 @@ public:
         has_local_lobby_ = true;
 
         uint32_t t = now_ms();
-        if (sock_ >= 0 && has_relay_addr_ && room_code_.size() == kCodeLen && peer_connected_.load()) {
+        if (sock_ != kNoSocket && has_relay_addr_ && room_code_.size() == kCodeLen && peer_connected_.load()) {
             if (t - last_lobby_tx_ms_ >= 50) {
                 last_lobby_tx_ms_ = t;
                 send_lobby_locked();
@@ -302,7 +384,7 @@ public:
 
     void send_state(const std::array<uint32_t, kStateWords>& words) {
         std::lock_guard<std::mutex> lk(mu_);
-        if (sock_ < 0 || !has_relay_addr_ || room_code_.size() != kCodeLen || !peer_connected_.load()) {
+        if (sock_ == kNoSocket || !has_relay_addr_ || room_code_.size() != kCodeLen || !peer_connected_.load()) {
             return;
         }
         uint32_t t = now_ms();
@@ -317,7 +399,7 @@ public:
         for (size_t i = 0; i < kStateWords; ++i) {
             write_u32_le(pkt + 8 + kCodeLen + i * 4, words[i]);
         }
-        sendto(sock_, pkt, sizeof(pkt), 0, reinterpret_cast<const sockaddr*>(&relay_sockaddr_), sizeof(relay_sockaddr_));
+        net_send(sock_, pkt, sizeof(pkt), relay_sockaddr_);
     }
 
     bool recv_state(std::array<uint32_t, kStateWords>& out) {
@@ -354,7 +436,7 @@ public:
 
     void send_event(uint32_t type, uint32_t a, uint32_t b) {
         std::lock_guard<std::mutex> lk(mu_);
-        if (sock_ < 0 || !has_relay_addr_ || room_code_.size() != kCodeLen) {
+        if (sock_ == kNoSocket || !has_relay_addr_ || room_code_.size() != kCodeLen) {
             return;
         }
         NetEvent ev;
@@ -464,6 +546,8 @@ private:
             return;
         }
 
+        net_startup();
+
         addrinfo hints{};
         hints.ai_family = AF_INET;
         hints.ai_socktype = SOCK_DGRAM;
@@ -477,18 +561,13 @@ private:
             return;
         }
 
-        int s = socket(AF_INET, SOCK_DGRAM, 0);
-        if (s < 0) {
+        intptr_t s = net_open_udp();
+        if (s == kNoSocket) {
             freeaddrinfo(res);
             std::lock_guard<std::mutex> lk(mu_);
             state_.store(static_cast<uint32_t>(State::Error));
             error_text_ = "SOCKET ERROR";
             return;
-        }
-
-        int flags = fcntl(s, F_GETFL, 0);
-        if (flags >= 0) {
-            fcntl(s, F_SETFL, flags | O_NONBLOCK);
         }
 
         {
@@ -518,7 +597,7 @@ private:
         for (size_t i = 0; i < kLobbyWords; ++i) {
             write_u32_le(pkt + 8 + kCodeLen + i * 4, local_lobby_[i]);
         }
-        sendto(sock_, pkt, sizeof(pkt), 0, reinterpret_cast<const sockaddr*>(&relay_sockaddr_), sizeof(relay_sockaddr_));
+        net_send(sock_, pkt, sizeof(pkt), relay_sockaddr_);
     }
 
     void send_event_pkt_locked(const NetEvent& ev) {
@@ -529,7 +608,7 @@ private:
         write_u32_le(pkt + 8 + kCodeLen + 4, ev.type);
         write_u32_le(pkt + 8 + kCodeLen + 8, ev.a);
         write_u32_le(pkt + 8 + kCodeLen + 12, ev.b);
-        sendto(sock_, pkt, sizeof(pkt), 0, reinterpret_cast<const sockaddr*>(&relay_sockaddr_), sizeof(relay_sockaddr_));
+        net_send(sock_, pkt, sizeof(pkt), relay_sockaddr_);
     }
 
     void network_loop() {
@@ -553,15 +632,15 @@ private:
                         pack_header(pkt, PKT_CREATE);
                         if (requested_code_.size() == kCodeLen) {
                             std::memcpy(pkt + 8, requested_code_.data(), kCodeLen);
-                            sendto(sock_, pkt, sizeof(pkt), 0, reinterpret_cast<const sockaddr*>(&relay_sockaddr_), sizeof(relay_sockaddr_));
+                            net_send(sock_, pkt, sizeof(pkt), relay_sockaddr_);
                         } else {
-                            sendto(sock_, pkt, 8, 0, reinterpret_cast<const sockaddr*>(&relay_sockaddr_), sizeof(relay_sockaddr_));
+                            net_send(sock_, pkt, 8, relay_sockaddr_);
                         }
                     } else if (r == Role::Guest && room_code_.size() == kCodeLen) {
                         uint8_t pkt[8 + kCodeLen];
                         pack_header(pkt, PKT_JOIN);
                         std::memcpy(pkt + 8, room_code_.data(), kCodeLen);
-                        sendto(sock_, pkt, sizeof(pkt), 0, reinterpret_cast<const sockaddr*>(&relay_sockaddr_), sizeof(relay_sockaddr_));
+                        net_send(sock_, pkt, sizeof(pkt), relay_sockaddr_);
                     }
                     if (t - start_ms > 8000) {
                         state_.store(static_cast<uint32_t>(State::Error));
@@ -575,7 +654,7 @@ private:
                     pack_header(pkt, PKT_PING);
                     std::memcpy(pkt + 8, room_code_.data(), kCodeLen);
                     write_u32_le(pkt + 8 + kCodeLen, t);
-                    sendto(sock_, pkt, sizeof(pkt), 0, reinterpret_cast<const sockaddr*>(&relay_sockaddr_), sizeof(relay_sockaddr_));
+                    net_send(sock_, pkt, sizeof(pkt), relay_sockaddr_);
                 }
 
                 // Retransmit recent reliable events
@@ -596,13 +675,11 @@ private:
             // 2. Drain all incoming UDP packets
             for (int burst = 0; burst < 32; ++burst) {
                 uint8_t buf[2048];
-                sockaddr_in from{};
-                socklen_t from_len = sizeof(from);
-                ssize_t n = -1;
+                int n = -1;
                 {
                     std::lock_guard<std::mutex> lk(mu_);
-                    if (sock_ >= 0) {
-                        n = recvfrom(sock_, buf, sizeof(buf), 0, reinterpret_cast<sockaddr*>(&from), &from_len);
+                    if (sock_ != kNoSocket) {
+                        n = net_recv(sock_, buf, sizeof(buf));
                     }
                 }
                 if (n < 8) {
@@ -739,7 +816,7 @@ private:
     std::string relay_addr_str_;
     sockaddr_in relay_sockaddr_{};
     bool has_relay_addr_ = false;
-    int sock_ = -1;
+    intptr_t sock_ = kNoSocket;
 
     std::atomic<bool> running_{ false };
     std::thread worker_;
