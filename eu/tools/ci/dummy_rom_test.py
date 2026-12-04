@@ -29,6 +29,12 @@ for name in ("Thermic64", "source/eu/tools/build_eu_elf.sh", "source/eu/config/p
     assert real.encode() in text, name
     path.write_bytes(text.replace(real.encode(), sha1.encode()))
 
+# Instruction patches and hooks name real instructions; zeros have none.
+toml = copy / "source" / "eu" / "recomp" / "pilotwings64.eu.toml"
+text = re.sub(r"^\[\[patches\.(instruction|hook)\]\].*?(?=^\[|\Z)", "",
+              toml.read_text(encoding="utf-8"), flags=re.S | re.M)
+toml.write_text(text, encoding="utf-8", newline="\n")
+
 result = subprocess.run([str(copy / "Thermic64.exe"), "--prepare", f"--game={rom_path}", "--data",
                          str(data), "--accept-downloads", "--accept-ms-license"])
 log = data / "build.log"
