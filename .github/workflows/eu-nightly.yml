@@ -1,0 +1,121 @@
+# Nightly build of the EU installer (Linux / Steam Deck).
+# Publishes the AppImage and the tar.gz as the pre-release "nightly".
+# Needs no ROM: the release holds only sources and build tools.
+#
+# The schedule and the "Run workflow" button only work from the copy of this
+# file on the default branch. Both copies build the branch eu-installer.
+name: EU installer nightly
+
+on:
+  schedule:
+    - cron: '23 2 * * *'   # 02:23 UTC
+  workflow_dispatch:
+  push:
+    branches: [eu-installer]
+    paths: ['.github/workflows/eu-nightly.yml']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: eu-nightly
+  cancel-in-progress: false
+
+env:
+  BRANCH: eu-installer
+  TAG: nightly
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.BRANCH }}
+
+      - name: Check for new commits
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          head="$(git rev-parse HEAD)"
+          last="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha 2> /dev/null || true)"
+          build=true
+          if [ "$GITHUB_EVENT_NAME" = schedule ] && [ "$last" = "$head" ]; then
+              build=false
+              echo "Nothing new since the last nightly." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          {
+              echo "build=$build"
+              echo "sha=$head"
+              echo "version=nightly-$(date -u +%Y%m%d)-${head::7}"
+              echo "week=$(date -u +%G-%V)"
+          } >> "$GITHUB_OUTPUT"
+
+      # RecompFrontend is left out on purpose: it is not shipped.
+      - name: Submodules
+        if: steps.check.outputs.build == 'true'
+        run: |
+          git submodule update --init --recursive --depth 1 -- \
+              lib/N64ModernRuntime lib/RT64 lib/Pilotwings64Decomp
+
+      - name: Packages
+        if: steps.check.outputs.build == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y debootstrap xz-utils wget file bubblewrap
+
+      # Created again every week, so Ubuntu updates get in.
+      - name: Cached build tools
+        if: steps.check.outputs.build == 'true'
+        uses: actions/cache@v6
+        with:
+          path: |
+            eu/dist/release/work/rootfs.tar.xz
+            eu/dist/release/work/packages.txt
+          key: rootfs-${{ steps.check.outputs.week }}-${{ hashFiles('eu/launcher/make_release.sh', 'lib/Pilotwings64Decomp/requirements.txt') }}
+
+      - name: Build release
+        if: steps.check.outputs.build == 'true'
+        run: bash eu/launcher/make_release.sh "${{ steps.check.outputs.version }}"
+
+      - name: Smoke test (build tools in the sandbox)
+        if: steps.check.outputs.build == 'true'
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          root="$RUNNER_TEMP/rootfs"
+          mkdir -p "$root"
+          tar -xf eu/dist/release/work/rootfs.tar.xz -C "$root" --no-same-owner
+          bwrap --die-with-parent --bind "$root" / --dev /dev --proc /proc --tmpfs /tmp \
+              --clearenv --setenv PATH /opt/splat/bin:/usr/bin:/bin /bin/bash -ec '
+                  for t in git cmake ninja pkg-config c++ clang \
+                      mips-linux-gnu-as mips-linux-gnu-ld mips-linux-gnu-objcopy; do
+                      command -v "$t" || { echo "missing: $t"; exit 1; }
+                  done
+                  pkg-config --exists sdl2 freetype2 gtk+-3.0 vulkan
+                  /opt/splat/bin/python3 -c "import splat, ipl3checksum, mapfile_parser, git"
+              '
+          rm -rf "$root"
+
+      - name: Publish pre-release
+        if: steps.check.outputs.build == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.check.outputs.version }}
+          SHA: ${{ steps.check.outputs.sha }}
+        run: |
+          cd eu/dist/release
+          files=(pilotwings64-eu-recomp-"$VERSION"-linux-x86_64.AppImage
+                 pilotwings64-eu-recomp-"$VERSION"-linux-x86_64.tar.gz)
+          sha256sum "${files[@]}" > SHA256SUMS.txt
+          printf '%s\n' \
+              "Automatischer Build von \`$BRANCH\` (${SHA::7}), Linux / Steam Deck." \
+              "" \
+              "Enthält weder ROM noch Spielcode. Beim Einrichten wird aus deiner EU-ROM gebaut." \
+              "" \
+              "AppImage herunterladen, \`chmod +x\`, starten. Das tar.gz ist für RecompLauncher." \
+              > notes.md
+          gh release delete "$TAG" -R "$GITHUB_REPOSITORY" --cleanup-tag --yes 2> /dev/null || true
+          gh release create "$TAG" "${files[@]}" SHA256SUMS.txt -R "$GITHUB_REPOSITORY" \
+              --target "$SHA" --prerelease --title "$VERSION" --notes-file notes.md
