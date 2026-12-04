@@ -1,4 +1,4 @@
-// Host-side Internet Online Multiplayer engine for Pilotwings 64 Recompiled (EU).
+// Host-side Internet Online Multiplayer engine for Thermic64: Recompiled.
 //
 // Strictly isolated under eu/. Uses standard POSIX UDP sockets (zero extra
 // runtime dependencies, glibc <= 2.38 compatible) to communicate with

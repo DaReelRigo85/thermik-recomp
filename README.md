@@ -1,4 +1,4 @@
-# Pilotwings 64: Recompiled — Europe
+# Thermic64: Recompiled
 
 **Pilotwings 64 (PAL) as a native Linux and Steam Deck game, with two-player
 split-screen, online multiplayer and a switch between modern and 1996 graphics.**
@@ -79,7 +79,7 @@ Windows and macOS are not supported yet.
 
 ## Installation
 
-Download the latest `pilotwings64-eu-recomp-…-linux-x86_64.AppImage` from
+Download the latest `thermic64-recomp-…-linux-x86_64.AppImage` from
 [Releases](../../releases/latest). `SHA256SUMS.txt` holds the checksums. The
 `.tar.gz` contains the same program as a folder.
 
@@ -103,16 +103,16 @@ asks for your permission first, because it has
 In desktop mode:
 
 ```sh
-chmod +x pilotwings64-eu-recomp-*.AppImage
-./pilotwings64-eu-recomp-*.AppImage
+chmod +x thermic64-recomp-*.AppImage
+./thermic64-recomp-*.AppImage
 ```
 
 On the first start it asks for your ROM, builds the game and starts it. The
 dialogs need `kdialog` or `zenity`. In a terminal this works without them:
 
 ```sh
-./pilotwings64-eu-recomp-*.AppImage --prepare --game="/path/to/rom.z64" --accept-downloads
-./pilotwings64-eu-recomp-*.AppImage --play
+./thermic64-recomp-*.AppImage --prepare --game="/path/to/rom.z64" --accept-downloads
+./thermic64-recomp-*.AppImage --play
 ```
 
 For Game Mode, add the AppImage to Steam as a non-Steam game. Do not force
@@ -284,7 +284,7 @@ More documentation: [building](docs/BUILDING.md),
 
 ## Origins and credits
 
-This is an independent project that stands on two others:
+Thermic64: Recompiled is an independent project that stands on two others:
 
 | Foundation | What it contributes here | License |
 |---|---|---|

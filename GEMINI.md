@@ -4,14 +4,19 @@ Stand: 04.12.2026. Erstellt von Claude.
 
 ## Ziel
 
-Eine **RecompLauncher-Variante** der EU-Version (PAL) von Pilotwings 64:
-Recompiled, damit auch andere spielen können, ohne dass Spieldaten oder
+Das Projekt heißt **Thermic64: Recompiled** (seit 04.12.2026). Ziel: eine
+**RecompLauncher-Variante** der EU-Version (PAL) von Pilotwings 64, damit auch andere spielen können, ohne dass Spieldaten oder
 rekompilierter Spielcode weitergegeben werden. Der Spieler wählt seine eigene
 EU-ROM, gebaut wird auf seinem Rechner. Linux/Steam Deck zuerst, Windows später.
 
 ## Regeln
 
 - Antworten und Notizen auf Deutsch.
+- Sichtbarer Name: „Thermic64: Recompiled“, Release-Dateien `thermic64-recomp-*`.
+  Interne Kennungen bleiben aus Kompatibilität: Programm und Programm-ID
+  `Pilotwings64Recomp`, Startprogramm `PW64EU`, Datenordner `pw64eu-recomp`,
+  Mod-ID `pilotwings64-eu`, Präfix `PW64_`. Im Basiscode (`src/`) nichts
+  umbenennen; `eu/CMakeLists.txt` ersetzt den Namen in den EU-Kopien.
 - Das Repo soll öffentlich werden: keine privaten Daten committen (Klarnamen,
   lokale Pfade mit Benutzernamen, Rechnernamen, IPs, Freigaben, Zugangsdaten).
   Eigene Sync-Werte für `eu/tools/launch_pw64.sh` stehen in

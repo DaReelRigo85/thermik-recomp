@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Steam Deck Auto-Sync Launcher fuer Pilotwings 64 Recompiled (EU)
+# Steam Deck Auto-Sync Launcher fuer Thermic64: Recompiled
 # Quelle: SMB-Share (oder lokaler Mount) mit Kanal-Umschaltung (stable / nightly / gfx)
 #
 # Funktion:
@@ -258,9 +258,9 @@ show_error_dialog() {
     local msg="$1"
     if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
         if command -v zenity >/dev/null 2>&1; then
-            run_host zenity --error --title="Pilotwings 64 Launcher" --text="$msg" >/dev/null 2>&1 || true
+            run_host zenity --error --title="Thermic64 Launcher" --text="$msg" >/dev/null 2>&1 || true
         elif command -v kdialog >/dev/null 2>&1; then
-            run_host kdialog --title "Pilotwings 64 Launcher" --error "$msg" >/dev/null 2>&1 || true
+            run_host kdialog --title "Thermic64 Launcher" --error "$msg" >/dev/null 2>&1 || true
         fi
     fi
 }
@@ -288,7 +288,7 @@ if [ "$SELECT_DIALOG" = "1" ] && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
         [ "$CHANNEL" = "nightly" ] && n_sel="TRUE"
         [ "$CHANNEL" = "gfx" ] && g_sel="TRUE"
         chosen="$(run_host zenity --list --radiolist \
-            --title="Pilotwings 64 - Kanal waehlen" \
+            --title="Thermic64 - Kanal waehlen" \
             --text="Welche Version soll gestartet werden?" \
             --column="Aktiv" --column="Kanal" --column="Beschreibung" \
             "$s_sel" "stable" "Stabile Hauptversion (main)" \
@@ -296,7 +296,7 @@ if [ "$SELECT_DIALOG" = "1" ] && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
             "$g_sel" "gfx" "Grafik-Modernisierung / Live-Toggle (eu-gfx-modern)" \
             --width=520 --height=270 2>/dev/null || true)"
     elif command -v kdialog >/dev/null 2>&1; then
-        chosen="$(run_host kdialog --title "Pilotwings 64 - Kanal waehlen" \
+        chosen="$(run_host kdialog --title "Thermic64 - Kanal waehlen" \
             --radiolist "Welche Version soll gestartet werden?" \
             stable "Stable (main)" "$([ "$CHANNEL" = "stable" ] && echo on || echo off)" \
             nightly "Nightly (Split-Screen / Dev)" "$([ "$CHANNEL" = "nightly" ] && echo on || echo off)" \
@@ -610,7 +610,7 @@ upload_logs_mount() {
 #  Ablauf
 # =============================================================================
 : > "$SYNC_LOG"
-log "=== Pilotwings64 Launcher Start (mode=$SYNC_MODE, channel=$CHANNEL) ==="
+log "=== Thermic64 Launcher Start (mode=$SYNC_MODE, channel=$CHANNEL) ==="
 
 if { [ "$SYNC_MODE" = "smb" ] && { [ -z "$SMB_HOST" ] || [ -z "$SMB_SHARE" ]; }; } ||
    { [ "$SYNC_MODE" = "mount" ] && [ -z "$MOUNT_DIR" ]; }; then

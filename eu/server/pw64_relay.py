@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Pilotwings 64 Recompiled (EU) - Internet Online Multiplayer UDP Relay & Signaling Server.
+Thermic64: Recompiled - Internet Online Multiplayer UDP Relay & Signaling Server.
 
 Zero external dependencies (Python 3.8+ standard library only).
 Supports 6-character lobby codes (unambiguous alphabet: A-Z without I/O, 2-9)

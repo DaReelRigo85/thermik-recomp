@@ -179,11 +179,11 @@ jobs:
           BRANCH: ${{ steps.check.outputs.branch }}
         run: |
           cd eu/dist/release
-          files=(pilotwings64-eu-recomp-"$FILE"-linux-x86_64.AppImage
-                 pilotwings64-eu-recomp-"$FILE"-linux-x86_64.tar.gz)
+          files=(thermic64-recomp-"$FILE"-linux-x86_64.AppImage
+                 thermic64-recomp-"$FILE"-linux-x86_64.tar.gz)
           sha256sum "${files[@]}" > SHA256SUMS.txt
           printf '%s\n' \
-              "Build von \`$BRANCH\` (${SHA::7}), Linux / Steam Deck." \
+              "Thermic64: Recompiled, Build von \`$BRANCH\` (${SHA::7}), Linux / Steam Deck." \
               "" \
               "Enthält weder ROM noch Spielcode. Beim Einrichten wird aus deiner EU-ROM gebaut." \
               "" \

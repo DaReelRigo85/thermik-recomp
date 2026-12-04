@@ -154,6 +154,22 @@ pw64_eu_adapt_file(
     "#include \"../RecompiledFuncs/recomp_overlays.inl\""
     "#include \"${PW64_EU_DIR}/RecompiledFuncs/recomp_overlays.inl\"")
 
+# The name the player sees: window title, menu and --version. The program id
+# (and with it the folder for settings and saves) stays as it is.
+foreach(_named callbacks.cpp frontend.cpp main.cpp)
+    pw64_eu_adapt_file(
+        "${PW64_GEN_SRC}/${_named}"
+        "${PW64_GEN_SRC}/${_named}"
+        "Pilotwings 64: Recompiled"
+        "Thermic64: Recompiled")
+endforeach()
+
+pw64_eu_adapt_file(
+    "${PW64_GEN_SRC}/main.cpp"
+    "${PW64_GEN_SRC}/main.cpp"
+    "Pilotwings 64 (USA) dump."
+    "Pilotwings 64 (Europe) dump.")
+
 if(PW64_WITH_PATCHES)
     file(READ "${PW64_ROOT_DIR}/src/register_patches.cpp" _reg_content)
     string(REPLACE "../RecompiledPatches/" "${PW64_EU_DIR}/RecompiledPatches/" _reg_content "${_reg_content}")

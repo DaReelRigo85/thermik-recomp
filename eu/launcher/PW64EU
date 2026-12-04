@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pilotwings 64 (Europe): build from the player's own ROM once, then play.
+"""Thermic64: Recompiled -- Pilotwings 64 (Europe): build from the player's own ROM once, then play.
 
 One program for RecompLauncher and for standalone use (Linux / Steam Deck).
 
@@ -405,7 +405,7 @@ def warn_if_outdated(data):
             return
     except (Fail, OSError, ValueError, subprocess.CalledProcessError):
         return  # the hint must never keep the game from starting
-    title = "Pilotwings 64: old build"
+    title = "Thermic64: old build"
     text = ("This game was built by another version of this program.\n"
             "Run the setup again (Easy Setup in RecompLauncher) to update it.\n\n"
             "The old build starts when you close this message.")
@@ -441,7 +441,7 @@ def dialog(kind, text):
 
 
 def progress_window():
-    title = "Pilotwings 64: building from your ROM (this takes a while)"
+    title = "Thermic64: building from your ROM (this takes a while)"
     if shutil.which("zenity"):
         return subprocess.Popen(["zenity", "--progress", "--title", title, "--text", "Starting",
                                  "--auto-close", "--no-cancel", "--width=500"],

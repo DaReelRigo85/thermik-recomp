@@ -3,7 +3,7 @@
 #
 #   bash eu/tools/make_appimage_eu.sh [version]
 #
-# Output: eu/dist/Pilotwings64Recomp-<version>-x86_64.AppImage
+# Output: eu/dist/Thermic64Recompiled-<version>-x86_64.AppImage
 set -euo pipefail
 
 EU_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -33,7 +33,7 @@ fi
 chmod +x "$TOOL"
 
 APPDIR="$EU_DIR/dist/appimage/AppDir"
-OUT="$EU_DIR/dist/$EXE-$VERSION-x86_64.AppImage"
+OUT="$EU_DIR/dist/Thermic64Recompiled-$VERSION-x86_64.AppImage"
 rm -rf "$APPDIR"
 mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/lib" "$APPDIR/usr/share/doc/$EXE"
 
@@ -73,7 +73,7 @@ LOG_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/Pilotwings64Recomp"
 mkdir -p "$LOG_DIR"
 if [ ! -t 1 ] && [ ! -t 2 ]; then
     {
-        echo "=== Pilotwings64Recomp (EU) start: $(date -Is) ==="
+        echo "=== Thermic64: Recompiled start: $(date -Is) ==="
         echo "SteamDeck=${SteamDeck:-} DISPLAY=${DISPLAY:-} WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-} SDL_VIDEODRIVER=${SDL_VIDEODRIVER:-}"
         echo "args: $*"
     } > "$LOG_DIR/pw64.log"
@@ -86,7 +86,7 @@ chmod +x "$APPDIR/AppRun"
 cat > "$APPDIR/$EXE.desktop" << EOF
 [Desktop Entry]
 Type=Application
-Name=Pilotwings 64 Recompiled (Europe)
+Name=Thermic64: Recompiled
 Exec=$EXE
 Icon=$EXE
 Categories=Game;

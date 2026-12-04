@@ -1,8 +1,8 @@
 # Third-party notices
 
 This project's own code (`src/`, `include/`, `patches/`, `tools/`, `recomp/`,
-`assets/icons/`, `assets/recomp.rcss`, and the European version with its
-additions under `eu/`) is under the MIT License in `LICENSE`, which names the
+`assets/icons/`, `assets/recomp.rcss`, and Thermic64: Recompiled, the European
+version with its additions under `eu/`) is under the MIT License in `LICENSE`, which names the
 copyright holders.
 A built executable also contains, or ships beside, the following, under their own
 terms. **Every release carries these license texts in its `licenses/` folder**;

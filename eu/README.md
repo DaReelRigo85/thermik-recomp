@@ -1,4 +1,4 @@
-# Pilotwings 64: Recompiled — Europe (PAL) Extension
+# Thermic64: Recompiled — Europe (PAL) build
 
 Isolated European (`NPWP`, rev 0) build extension for `pilotwings-64-recomp`.
 All EU configuration, symbols, scripts, and build logic live exclusively under `eu/` so upstream US updates can be pulled without merge conflicts.

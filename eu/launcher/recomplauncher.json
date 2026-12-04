@@ -1,7 +1,7 @@
 {
   "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
   "format": 1,
-  "name": "Pilotwings 64: Recompiled (Europe)",
+  "name": "Thermic64: Recompiled",
   "repo": "DaReelRigo85/thermik-recomp",
   "system": { "linux": { "glibc": "2.39" } },
   "inputs": [

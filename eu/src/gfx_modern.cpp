@@ -1,5 +1,5 @@
 // Isolated graphics modernization & Monkey-Island-style live toggle for
-// Pilotwings 64: Recompiled (EU).
+// Thermic64: Recompiled.
 //
 // Keeps 0 upstream edits and 0 overlap with the split-screen branch:
 //   - Registers native RT64 HD texture pack support (.rtz / rt64.json) via
