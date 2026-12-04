@@ -168,7 +168,11 @@ Launcher selbst nicht ausprobiert:
 
 ## Als Nächstes
 
-0. Alte Branches, Releases und Tags entfernen, falls noch vorhanden.
+0. `v0.1.0` wurde am 04.12.2026 erfolgreich gebaut (samt Sandbox-Prüfung auf
+   GitHub). Noch von Hand zu löschen (aus der Cloud-Umgebung gesperrt): die
+   Branches `eu-installer`, `ci/eu-nightly`, `ci/release-names` und die Tags
+   `nightly-20261204-197ba24`, `-e6386b4`, `-e727b7f`. Das Release
+   `nightly-20261204-5026a92` bleibt, bis neuere Nightlies es ablösen.
 1. Nach `v0.1.0`: Release auf dem Steam Deck einmal frisch einrichten (die
    Sandbox wurde bisher nur über die kopierte Datei genutzt), Spiel, Online und
    Grafikumschaltung prüfen.
