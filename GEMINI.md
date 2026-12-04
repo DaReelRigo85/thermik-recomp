@@ -37,16 +37,44 @@ EU-ROM, gebaut wird auf seinem Rechner. Linux/Steam Deck zuerst, Windows später
   gefunden (Frontend, Runtime und rekompilierter Code an).
 - **Nicht gebaut und nicht gespielt.** In der Cloud-Umgebung gab es keine ROM.
 
+## Erledigt (Paket 2)
+
+| Was | Warum |
+|---|---|
+| `eu/launcher/PW64EU` (Python, nur Standardbibliothek): `--prepare`, `--play`, Standalone-Start, `--make-folder` | RecompLauncher verlangt **ein** Programm, das baut und startet |
+| Quellen werden nach `{data}/src` kopiert, dort läuft unverändert `eu/tools/build_linux_eu.sh`; danach wird `src` gelöscht | Nichts in `{install}` verändern, vorhandene Skripte nicht neu schreiben |
+| Jede Bibliothek unter `lib/` bekommt in der Kopie ein eigenes `git init` + `git add` | `tools/patch_*.py` nutzen `git apply` und `git checkout` |
+| RecompFrontend wird beim Einrichten auf dem festgelegten Commit geladen (`--accept-downloads`), Cache in `{data}/cache` | Keine veröffentlichte Lizenz, daher nicht mitliefern |
+| `XDG_DATA_HOME={data}` beim Start | Einstellungen und Spielstände bleiben im Datenordner, ohne C++-Änderung |
+| ROM wird geprüft, als `{data}/build/pw64.eu.z64` behalten (`keeps_copy`) und beim Start übergeben | Neubau nach Updates ohne erneute Auswahl; `--launcher` öffnet das Menü |
+| Relay: `--relay`, sonst `PW64_ONLINE_RELAY`, sonst `--relay-file`, sonst `{data}/relay.txt`, sonst eingebauter Standard | Optional eigenes Relay |
+| `eu/launcher/recomplauncher.json` | Einrichtung und Start im Launcher |
+
+### Prüfstand Paket 2
+
+- `recomplauncher.json` ohne Fehler gegen `docs/recomplauncher.schema.json`.
+- Echter Lauf mit Testdatei statt ROM (Prüfsumme in einer Testkopie ersetzt):
+  Download von RecompFrontend, Kopie, alle Submodul-Patches und Bau von
+  N64Recomp/RSPRecomp erfolgreich; Abbruch erwartungsgemäß, weil
+  `mips-linux-gnu-as` fehlte.
+- Mit Ersatz-Buildskript: Installation, "Already built", Neubau aus behaltener
+  ROM, Start, Relay-Rangfolge.
+- **Nicht getestet:** vollständiger Build mit echter ROM, Spielstart,
+  RecompLauncher selbst, Steam Deck, Dialoge im Standalone-Start.
+
 ## Als Nächstes
 
-0. **Build-Test des Merges** (WSL2, Ubuntu 24.04):
-   `bash eu/tools/build_linux_eu.sh ~/roms/pw64.eu.z64`
+0. **Echter Test** (WSL2, Ubuntu 24.04, im Projektordner):
+   `eu/launcher/PW64EU --prepare --game="$HOME/roms/pw64.eu.z64" --accept-downloads --data "$HOME/pw64test"`
+   danach `eu/launcher/PW64EU --play --data "$HOME/pw64test"`.
    EU-ROM SHA-1: `fa4e0a1941eea83e09ca00197569e2464d70ecb0`.
    Prüfen: Splitscreen, Online-Lobby, GFX-Umschaltung.
-1. **Paket 2:** ein Programm mit `--prepare` (ROM prüfen, bauen, Fortschritt
-   melden) und `--play`; `recomplauncher.json`; optionales Relay.
-2. **Paket 3:** Linux/Deck-Paket mit Toolchain und Sysroot, als `.tar.gz` und
-   AppImage; glibc höchstens 2.41.
+1. **Paket 3:** Linux/Deck-Paket mit Toolchain, Sysroot und splat, als `.tar.gz`
+   und AppImage; glibc höchstens 2.41. Ausgangspunkt:
+   `eu/launcher/PW64EU --make-folder eu/dist/launcher` (derzeit ca. 500 MB,
+   verkleinern). Bis dahin nutzt das Programm Werkzeuge des Systems.
+2. In `recomplauncher.json` noch `saves` ergänzen (Speicherpfad von librecomp
+   unter `{data}/Pilotwings64Recomp` prüfen).
 3. **Paket 4:** Windows. Erst Machbarkeit prüfen, Entscheidung offen.
 
 ## Vorgaben von RecompLauncher
@@ -76,16 +104,14 @@ und https://recomplauncher.com/schema/recomplauncher.json
   Lizenz: nicht mitliefern, sondern in `prepare` auf dem festgelegten
   Submodul-Commit laden, nach Zustimmung (`prepare.options`). Die Lizenzfrage
   ist damit nicht geklärt.
-- **Relay optional setzen:** Das Schema sieht kein freies Textfeld vor. Idee:
-  optionaler Input mit Rolle `other` (`relay.txt`) plus Schalter
-  `--relay host:port`, intern über `PW64_ONLINE_RELAY`. Im Spiel gibt es im Tab
-  `Online` bereits ein Textfeld.
+- **Relay:** Das Schema sieht kein freies Textfeld vor, daher optionaler Input
+  `relay.txt`. Im Spiel gibt es im Tab `Online` zusätzlich ein Textfeld.
 - **Gespeicherte Einstellungen** können den neuen Standard vermutlich
   überdecken (alter Wert `127.0.0.1:46464`). Noch prüfen.
 - Die Relay-Adresse ist für jeden lesbar, der Repo oder Release sieht. Limits
   und Zugriffsschutz des Relays prüfen.
-- **Datenordner:** Der Port nutzt unter Linux `$XDG_DATA_HOME`, unter Windows
-  `%LOCALAPPDATA%`. Beides muss auf `{data}` zeigen.
+- **Datenordner:** Linux ist über `XDG_DATA_HOME` gelöst; Windows
+  (`%LOCALAPPDATA%`) ist offen.
 - **Windows-Risiken:** heutiger Weg braucht WSL und Visual Studio Build Tools;
   die EU-Skripte sind Bash für Linux; N64Recomp stürzt laut
   `tools/wsl_build_recompiler.sh` als Windows-Build ab.

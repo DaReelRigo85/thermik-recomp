@@ -1,0 +1,364 @@
+#!/usr/bin/env python3
+"""Pilotwings 64 (Europe): build from the player's own ROM once, then play.
+
+One program for RecompLauncher and for standalone use (Linux / Steam Deck).
+
+  PW64EU                          standalone: ask for the ROM if needed, then play
+  PW64EU --prepare --game=<rom>   build (no window, prints "progress <0-1> text")
+  PW64EU --play [game args]       start the built game
+  PW64EU --make-folder <dir>      developer: assemble a release folder
+
+Options: --data <dir>, --accept-downloads, --relay host:port, --relay-file <file>
+Contains no game data. Everything it writes goes into the data folder.
+"""
+import collections, hashlib, json, os, re, shutil, subprocess, sys, zipfile
+from pathlib import Path
+
+EU_SHA1 = "fa4e0a1941eea83e09ca00197569e2464d70ecb0"
+EXE = "Pilotwings64Recomp"
+HERE = Path(__file__).resolve().parent
+SOURCE = HERE / "source" if (HERE / "source").is_dir() else HERE.parents[1]
+FETCHED = ["lib/RecompFrontend"]  # never shipped: no published licence
+
+
+class Fail(Exception):
+    def __init__(self, text, code=1):
+        super().__init__(text)
+        self.code = code
+
+
+def progress(value, text):
+    print(f"progress {value:.2f} {text}", flush=True)
+
+
+def data_dir(arg):
+    if arg:
+        return Path(arg).resolve()
+    if os.environ.get("RECOMPLAUNCHER_DATA"):
+        return Path(os.environ["RECOMPLAUNCHER_DATA"]).resolve()
+    base = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
+    return (Path(base) / "pw64eu-recomp").resolve()
+
+
+# ------------------------------------------------------------------- ROM ----
+def load_rom(path):
+    """Return the verified big-endian image of a .z64/.n64/.v64 or zipped dump."""
+    path = Path(path)
+    wrong = lambda why: Fail(f"wrong-input game {why}", 2)
+    if not path.is_file():
+        raise wrong("The ROM file was not found.")
+    try:
+        if zipfile.is_zipfile(path):
+            with zipfile.ZipFile(path) as z:
+                names = [i for i in z.infolist()
+                         if i.filename.lower().endswith((".z64", ".n64", ".v64"))]
+                if len(names) != 1 or names[0].file_size > 64 << 20:
+                    raise wrong("The ZIP must hold exactly one N64 ROM.")
+                raw = z.read(names[0])
+        elif path.stat().st_size > 64 << 20:
+            raise wrong("This file is too large for an N64 ROM.")
+        else:
+            raw = path.read_bytes()
+    except (OSError, zipfile.BadZipFile, RuntimeError) as e:
+        raise wrong(f"The file could not be read ({e}).")
+    head, data = raw[:4], bytearray(raw)
+    if len(raw) % 4:
+        raise wrong("This is not an N64 ROM.")
+    if head == b"\x37\x80\x40\x12":
+        data[0::2], data[1::2] = raw[1::2], raw[0::2]
+    elif head == b"\x40\x12\x37\x80":
+        for i in range(4):
+            data[i::4] = raw[3 - i::4]
+    elif head != b"\x80\x37\x12\x40":
+        raise wrong("This is not an N64 ROM.")
+    if hashlib.sha1(data).hexdigest() != EU_SHA1:
+        raise wrong("Not Pilotwings 64 (Europe). This build needs the PAL version.")
+    return bytes(data)
+
+
+# ---------------------------------------------------------------- source ----
+def git_out(*args, cwd):
+    return subprocess.run(["git", *args], cwd=cwd, check=True, text=True,
+                          capture_output=True).stdout.strip()
+
+
+def source_info():
+    """Build id, pinned downloads and the directories that must be git repos."""
+    stored = HERE / "submodules.json"
+    if stored.is_file():
+        return json.loads(stored.read_text(encoding="utf-8"))
+    fetch = {}
+    for path in FETCHED:
+        commit = git_out("ls-tree", "HEAD", path, cwd=SOURCE).split()[2]
+        url = git_out("config", "-f", ".gitmodules", f"submodule.{path}.url", cwd=SOURCE)
+        fetch[path] = {"url": url, "commit": commit}
+    repos = sorted(str(p.parent.relative_to(SOURCE)) for p in (SOURCE / "lib").rglob(".git"))
+    repos = [r for r in repos if not any(r == f or r.startswith(f + "/") for f in FETCHED)]
+    build_id = git_out("rev-parse", "HEAD", cwd=SOURCE)
+    if git_out("status", "--porcelain", "--ignore-submodules=dirty", cwd=SOURCE):
+        build_id += "-dirty"
+    return {"build_id": build_id, "fetch": fetch, "repos": repos}
+
+
+def copy_source(dest, exclude=()):
+    skip = {".git", "recompdata", "RecompiledFuncs", "RecompiledPatches", "__pycache__", ".venv"}
+    top = {"dist", "build", "build-linux", "eu/dist", "eu/work", "eu/build", "eu/build-linux",
+           "lib/N64ModernRuntime/N64Recomp/build-linux", *exclude}
+    roms = (".z64", ".n64", ".v64", ".elf")
+
+    def ignore(folder, names):
+        rel = Path(folder).resolve().relative_to(SOURCE)
+        out = []
+        for n in names:
+            r = (rel / n).as_posix()
+            if (n in skip or r in top or (Path(folder) / n).resolve() == dest.resolve()
+                    or (rel.as_posix() in (".", "eu") and n.lower().endswith(roms))):
+                out.append(n)
+        return out
+
+    shutil.copytree(SOURCE, dest, ignore=ignore, symlinks=True)
+
+
+def fetch_module(cache, path, pin, accepted):
+    dest = cache / f"{Path(path).name}-{pin['commit'][:12]}"
+    if (dest / ".complete").is_file():
+        return dest
+    if not accepted:
+        raise Fail(f"{Path(path).name} must be downloaded. Allow downloads "
+                   "(--accept-downloads) and run the setup again.")
+    shutil.rmtree(dest, ignore_errors=True)
+    dest.mkdir(parents=True)
+    progress(0.02, f"Downloading {Path(path).name}")
+    for cmd in (["init", "-q"], ["remote", "add", "origin", pin["url"]],
+                ["fetch", "-q", "--depth", "1", "origin", pin["commit"]],
+                ["checkout", "-q", "FETCH_HEAD"],
+                ["submodule", "update", "-q", "--init", "--recursive", "--depth", "1"]):
+        if subprocess.run(["git", *cmd], cwd=dest).returncode:
+            raise Fail(f"Download of {Path(path).name} failed. Check the internet connection.")
+    (dest / ".complete").touch()
+    return dest
+
+
+def check_tools():
+    need = ["git", "cmake", "ninja", "pkg-config", "c++", "mips-linux-gnu-as",
+            "mips-linux-gnu-ld", "mips-linux-gnu-objcopy"]
+    missing = [t for t in need if not shutil.which(t)]
+    if not shutil.which("clang") and not list(Path("/usr/bin").glob("clang-[0-9]*")):
+        missing.append("clang")
+    if missing:
+        raise Fail("Missing build tools: " + ", ".join(missing))
+
+
+# --------------------------------------------------------------- prepare ----
+STAGES = [("=== submodule patches", .06, "Patching libraries"),
+          ("=== recompilers", .09, "Building the recompilers"),
+          ("=== EU ELF", .18, "Reading your ROM"),
+          ("=== EU recompile", .32, "Recompiling the game"),
+          ("=== EU C patches", .40, "Applying patches"),
+          ("=== configure", .45, "Configuring"),
+          ("=== build (EU)", .50, "Compiling")]
+
+
+def run_build(src, rom, log_path):
+    tail = collections.deque(maxlen=8)
+    compiling, last = False, 0.0
+    with open(log_path, "w", encoding="utf-8") as log:
+        p = subprocess.Popen(["bash", "eu/tools/build_linux_eu.sh", str(rom)], cwd=src, text=True,
+                             errors="replace", stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        for line in p.stdout:
+            log.write(line)
+            tail.append(line.rstrip())
+            for marker, value, text in STAGES:
+                if line.startswith(marker):
+                    progress(value, text)
+                    last, compiling = value, marker == "=== build (EU)"
+            m = re.match(r"\[(\d+)/(\d+)\]", line)
+            if compiling and m and int(m[2]):
+                value = .50 + .47 * int(m[1]) / int(m[2])
+                if value - last >= .01:
+                    progress(value, f"Compiling {m[1]}/{m[2]}")
+                    last = value
+        if p.wait():
+            raise Fail("\n".join(tail) + f"\nBuild failed. Full log: {log_path}")
+
+
+def prepare(data, game, accepted):
+    build, stamp_path = data / "build", data / "build" / "stamp.json"
+    kept = build / "pw64.eu.z64"
+    if not game and not kept.is_file():
+        raise Fail("wrong-input game Choose your Pilotwings 64 (Europe) ROM.", 2)
+    rom = load_rom(game or kept)
+    info = source_info()
+    stamp = {"build_id": info["build_id"], "rom": EU_SHA1}
+    try:
+        old = json.loads(stamp_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        old = None
+    if old == stamp and (build / EXE).is_file() and not info["build_id"].endswith("-dirty"):
+        progress(1, "Already built")
+        return
+    check_tools()
+    cache, src = data / "cache", data / "src"
+    modules = {path: fetch_module(cache, path, pin, accepted)
+               for path, pin in info["fetch"].items()}
+    # splat comes from pip unless it is installed already.
+    if subprocess.run(["python3", "-c", "import splat"], capture_output=True).returncode and not accepted:
+        raise Fail("Python packages must be downloaded. Allow downloads (--accept-downloads).")
+    build.mkdir(parents=True, exist_ok=True)
+    stamp_path.unlink(missing_ok=True)
+    kept.write_bytes(rom)
+
+    progress(0.03, "Copying the sources")
+    shutil.rmtree(src, ignore_errors=True)
+    copy_source(src, exclude=info["fetch"])
+    # The patch scripts use "git apply", so each library needs its own repository
+    # (parents first).
+    for rel in info["repos"]:
+        repo = src / rel
+        for cmd in (["init", "-q"], ["config", "core.autocrlf", "false"], ["add", "-A", "-f"]):
+            subprocess.run(["git", *cmd], cwd=repo, check=True)
+    for path, cached in modules.items():
+        shutil.rmtree(src / path, ignore_errors=True)
+        shutil.copytree(cached, src / path, symlinks=True)
+
+    run_build(src, kept, data / "build.log")
+
+    progress(0.98, "Installing")
+    out = src / "eu" / "build-linux"
+    shutil.rmtree(build / "assets", ignore_errors=True)
+    shutil.rmtree(build / "lib", ignore_errors=True)
+    shutil.copytree(out / "assets", build / "assets")
+    shutil.copy2(out / EXE, build / EXE)
+    deps = subprocess.run(["ldd", str(out / EXE)], capture_output=True, text=True).stdout
+    for lib in re.findall(r"=> (.+?) \(0x", deps):
+        if lib.startswith(str(src) + os.sep):
+            (build / "lib").mkdir(exist_ok=True)
+            shutil.copy(lib, build / "lib")
+    shutil.rmtree(src, ignore_errors=True)
+    stamp_path.write_text(json.dumps(stamp), encoding="utf-8")
+    progress(1, "Done")
+
+
+# ------------------------------------------------------------------ play ----
+def valid_relay(text):
+    m = re.fullmatch(r"[A-Za-z0-9.-]+:(\d{1,5})", text)
+    return bool(m) and 0 < int(m[1]) < 65536 and len(text) <= 47  # in-game buffer: 48
+
+
+def relay_from_file(path):
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            lines = f.read(4096).splitlines()
+    except (OSError, UnicodeError):
+        return None
+    for line in (l.strip() for l in lines):
+        if line and not line.startswith("#"):
+            if valid_relay(line):
+                return line
+            print(f"Ignoring invalid relay address in {path}", file=sys.stderr)
+            return None
+    return None
+
+
+def play(data, relay, relay_file, rest):
+    build = data / "build"
+    exe, rom = build / EXE, build / "pw64.eu.z64"
+    if not (exe.is_file() and rom.is_file() and (build / "stamp.json").is_file()):
+        raise Fail("The game is not built yet. Run the setup first.")
+    env = dict(os.environ, XDG_DATA_HOME=str(data))  # settings and saves stay in data
+    if relay:
+        if not valid_relay(relay):
+            raise Fail("--relay needs host:port (at most 47 characters).")
+    elif not env.get("PW64_ONLINE_RELAY"):
+        relay = (relay_file and relay_from_file(relay_file)) or relay_from_file(data / "relay.txt")
+    if relay:
+        env["PW64_ONLINE_RELAY"] = relay
+    if (build / "lib").is_dir():
+        env["LD_LIBRARY_PATH"] = os.pathsep.join(filter(None, [str(build / "lib"), env.get("LD_LIBRARY_PATH")]))
+    args = [str(exe)] + ([] if "--launcher" in rest else [str(rom)]) + rest
+    os.chdir(build)
+    os.execve(exe, args, env)
+
+
+# ------------------------------------------------------------ standalone ----
+def up_to_date(data):
+    try:
+        stamp = json.loads((data / "build" / "stamp.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return stamp.get("build_id") == source_info()["build_id"]
+
+
+def dialog(kind, text):
+    """kind: 'file' returns a path, 'yesno' returns bool. None: no dialog tool."""
+    if shutil.which("kdialog"):
+        cmd = ["kdialog", "--title", text] + (["--getopenfilename", str(Path.home())]
+                                             if kind == "file" else ["--yesno", text])
+    elif shutil.which("zenity"):
+        cmd = ["zenity", "--title", text] + (["--file-selection"] if kind == "file"
+                                            else ["--question", "--text", text])
+    else:
+        return None
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    return r.stdout.strip() if kind == "file" else r.returncode == 0
+
+
+def make_folder(out):
+    out = Path(out).resolve()
+    info = source_info()
+    empty = [r for r in ("lib/N64ModernRuntime", "lib/RT64", "lib/Pilotwings64Decomp")
+             if r not in info["repos"]]
+    if empty:
+        raise Fail("Submodules missing: run git submodule update --init --recursive")
+    if out.exists():
+        raise Fail(f"{out} exists already; remove it first.")
+    out.mkdir(parents=True)
+    copy_source(out / "source", exclude=info["fetch"])
+    for name in ("PW64EU", "recomplauncher.json"):
+        shutil.copy2(HERE / name, out / name)
+    (out / "submodules.json").write_text(json.dumps(info, indent=2), encoding="utf-8")
+    print(f"Release folder: {out}")
+
+
+def main(argv):
+    opts = {"--data": None, "--game": None, "--relay": None, "--relay-file": None, "--make-folder": None}
+    mode, accepted, rest = None, False, []
+    it = iter(argv)
+    for a in it:
+        key, eq, val = a.partition("=")
+        if key in opts:
+            opts[key] = val if eq else next(it, None)
+        elif a in ("--prepare", "--play") and mode is None:
+            mode = a
+        elif a == "--accept-downloads":
+            accepted = True
+        else:
+            rest.append(a)
+    if opts["--make-folder"]:
+        return make_folder(opts["--make-folder"])
+    data = data_dir(opts["--data"])
+    data.mkdir(parents=True, exist_ok=True)
+    if mode == "--prepare":
+        if rest:
+            raise Fail("Unknown argument: " + " ".join(rest))
+        return prepare(data, opts["--game"], accepted)
+    if mode is None and not up_to_date(data):
+        kept = data / "build" / "pw64.eu.z64"
+        game = opts["--game"] or (str(kept) if kept.is_file() else dialog("file", "Pilotwings 64 (Europe) ROM"))
+        if not game:
+            raise Fail("First start: PW64EU --prepare --game=<rom> --accept-downloads")
+        accepted = accepted or bool(dialog("yesno", "Download RecompFrontend (no published "
+                                           "licence) and Python build packages?"))
+        prepare(data, game, accepted)
+    play(data, opts["--relay"], opts["--relay-file"], rest)
+
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv[1:])
+    except Fail as e:
+        print(e, flush=True)
+        sys.exit(e.code)
+    except (OSError, subprocess.CalledProcessError) as e:
+        print(f"Setup stopped: {e}", flush=True)
+        sys.exit(1)

@@ -1,0 +1,43 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Pilotwings 64: Recompiled (Europe)",
+  "repo": "DaReelRigo85/thermik-recomp",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your Pilotwings 64 (Europe) ROM",
+      "formats": [{ "type": "file", "extensions": ["z64", "n64", "v64", "zip"] }]
+    },
+    {
+      "id": "relay",
+      "role": "other",
+      "optional": true,
+      "label": "Own online relay (relay.txt)",
+      "help": "A text file with one line: host:port. Leave empty to use the default relay.",
+      "formats": [{ "type": "file", "extensions": ["txt"] }]
+    }
+  ],
+  "prepare": {
+    "program": ["PW64EU"],
+    "args": ["--prepare", "--game={input:game}"],
+    "label": "Building the game from your ROM",
+    "done": ["{data}/build/Pilotwings64Recomp", "{data}/build/stamp.json"],
+    "keeps_copy": true,
+    "options": [
+      {
+        "id": "downloads",
+        "label": "Download build parts",
+        "note": "RecompFrontend from GitHub (no published licence) and Python packages for the build.",
+        "os": ["linux"],
+        "required": true,
+        "args": ["--accept-downloads"]
+      }
+    ]
+  },
+  "start": {
+    "program": ["PW64EU"],
+    "args": ["--play", "--relay-file={input:relay}"]
+  },
+  "folders": { "game": [{ "path": "{data}/build" }] }
+}
