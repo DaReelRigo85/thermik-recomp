@@ -24,7 +24,8 @@ DECOMP = REPO / "lib" / "Pilotwings64Decomp"
 OUT = EU_DIR / "build" / "patches"
 GEN_SRC = OUT / "gen_src"
 RECOMPILED = EU_DIR / "RecompiledPatches"
-N64RECOMP = REPO / "lib" / "N64ModernRuntime" / "N64Recomp" / "build-linux" / "N64Recomp"
+N64RECOMP = REPO / "lib" / "N64ModernRuntime" / "N64Recomp" / "build-linux" / (
+    "N64Recomp.exe" if os.name == "nt" else "N64Recomp")
 
 CFLAGS = [
     "-target", "mips", "-mips2", "-mabi=32", "-O2", "-G0",
@@ -67,6 +68,10 @@ def rel(path: Path) -> str:
 
 
 def find_llvm():
+    # The Windows release names its own tools: there "bash" may be WSL's.
+    clang, lld = os.environ.get("PW64_MIPS_CLANG"), os.environ.get("PW64_MIPS_LLD")
+    if clang and lld:
+        return clang, lld
     probe = (
         'for v in 21 20 19 18 17 16 15 ""; do '
         's=${v:+-$v}; '
@@ -453,7 +458,9 @@ def main() -> int:
         shutil.rmtree(RECOMPILED)
     RECOMPILED.mkdir()
     print("  N64Recomp eu/recomp/patches.eu.toml")
-    run_cmd([rel(N64RECOMP), rel(EU_DIR / "recomp" / "patches.eu.toml")])
+    # Windows does not look up a relative program path in the child's folder.
+    recompiler = N64RECOMP if os.name == "nt" else rel(N64RECOMP)
+    run_cmd([recompiler, rel(EU_DIR / "recomp" / "patches.eu.toml")])
 
     check_and_map_replacements()
     size = write_bin_as_c(RECOMPILED / "patches.bin", RECOMPILED / "patches_bin.c")

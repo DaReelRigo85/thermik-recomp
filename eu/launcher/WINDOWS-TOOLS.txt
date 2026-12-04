@@ -1,0 +1,16 @@
+Build tools shipped in tools\ of the Windows release. Each keeps its own license
+(in its folder under tools\ or in this licenses folder).
+
+python      Python (PSF license), with splat and its packages      https://www.python.org
+git         Git for Windows, PortableGit (GPL-2.0 and others)      https://github.com/git-for-windows/git
+llvm        LLVM / Clang / lld (Apache-2.0 with LLVM exceptions)   https://github.com/llvm/llvm-project
+cmake       CMake (BSD-3-Clause)                                   https://cmake.org
+ninja       Ninja (Apache-2.0)                                     https://github.com/ninja-build/ninja
+mips        GNU binutils for MIPS (GPL-3.0), see binutils-source.txt
+recompiler  N64Recomp and RSPRecomp (MIT), with this port's patches
+xwin        xwin (Apache-2.0 or MIT)                               https://github.com/Jake-Shadle/xwin
+redist      Microsoft Visual C++ runtime DLLs (redistributable files)
+
+Not shipped: the Microsoft C runtime headers and libraries and the Windows SDK
+(downloaded from Microsoft during setup) and RecompFrontend (downloaded from
+GitHub during setup).

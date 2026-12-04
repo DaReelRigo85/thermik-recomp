@@ -1,0 +1,46 @@
+"""Run the whole setup of a Windows release with an empty stand-in for the ROM.
+
+    python eu/tools/ci/dummy_rom_test.py <release folder> <work folder>
+
+Works on a copy whose checksum is replaced. The "ROM" is only zeros, so the game
+could never run; the test shows that every shipped tool runs on Windows, from a
+folder with spaces, up to a linked program.
+"""
+import hashlib, re, shutil, subprocess, sys
+from pathlib import Path
+
+release, work = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
+copy = work / "Recomp Library" / "Thermic64"
+data = work / "Recomp Library" / "data"
+shutil.copytree(release, copy)
+
+rom = bytearray(8 * 1024 * 1024)
+rom[:4] = b"\x80\x37\x12\x40"
+rom_path = work / "Recomp Library" / "dummy rom.z64"
+rom_path.write_bytes(rom)
+sha1 = hashlib.sha1(rom).hexdigest()
+real = "fa4e0a1941eea83e09ca00197569e2464d70ecb0"
+for name in ("Thermic64", "source/eu/tools/build_eu_elf.sh", "source/eu/config/pilotwings64.eu.yaml"):
+    path = copy / name
+    text = path.read_bytes()
+    assert real.encode() in text, name
+    path.write_bytes(text.replace(real.encode(), sha1.encode()))
+
+result = subprocess.run([str(copy / "Thermic64.exe"), "--prepare", f"--game={rom_path}", "--data",
+                         str(data), "--accept-downloads", "--accept-ms-license"])
+log = data / "build.log"
+if result.returncode:
+    if log.is_file():
+        print("\n".join(log.read_text(encoding="utf-8", errors="replace").splitlines()[-150:]))
+    sys.exit(f"setup failed with {result.returncode}")
+exe = data / "build" / "Thermic64Recomp.exe"
+assert exe.is_file()
+version = subprocess.run([str(exe), "--version"], capture_output=True, text=True, cwd=exe.parent, timeout=60)
+print("--version:", version.returncode, version.stdout, version.stderr)
+if version.returncode < 0 or version.returncode >= 0xC0000000:
+    sys.exit("the built program does not start")
+again = subprocess.run([str(copy / "Thermic64.exe"), "--prepare", "--data", str(data)],
+                       capture_output=True, text=True)
+print(again.stdout)
+assert again.returncode == 0 and "Already built" in again.stdout
+print("dummy setup passed")
