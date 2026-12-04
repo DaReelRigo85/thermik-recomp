@@ -9,7 +9,7 @@ set -euo pipefail
 EU_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 REPO="$(cd "$EU_DIR/.." && pwd)"
 BUILD="${PW64_BUILD_DIR:-$EU_DIR/build-linux}"
-EXE=Pilotwings64Recomp
+EXE=Thermic64Recomp
 VERSION="${1:-0.1.1-eu}"
 MAX_GLIBC="${MAX_GLIBC:-2.41}"
 TOOL="${APPIMAGETOOL:-$HOME/tools/appimagetool-x86_64.AppImage}"
@@ -69,17 +69,17 @@ cat > "$APPDIR/AppRun" << 'EOF'
 #!/bin/sh
 HERE="$(dirname "$(readlink -f "$0")")"
 export LD_LIBRARY_PATH="$HERE/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-LOG_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/Pilotwings64Recomp"
+LOG_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/Thermic64Recomp"
 mkdir -p "$LOG_DIR"
 if [ ! -t 1 ] && [ ! -t 2 ]; then
     {
         echo "=== Thermic64: Recompiled start: $(date -Is) ==="
         echo "SteamDeck=${SteamDeck:-} DISPLAY=${DISPLAY:-} WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-} SDL_VIDEODRIVER=${SDL_VIDEODRIVER:-}"
         echo "args: $*"
-    } > "$LOG_DIR/pw64.log"
-    exec "$HERE/usr/bin/Pilotwings64Recomp" "$@" >> "$LOG_DIR/pw64.log" 2>&1
+    } > "$LOG_DIR/thermic64.log"
+    exec "$HERE/usr/bin/Thermic64Recomp" "$@" >> "$LOG_DIR/thermic64.log" 2>&1
 fi
-exec "$HERE/usr/bin/Pilotwings64Recomp" "$@"
+exec "$HERE/usr/bin/Thermic64Recomp" "$@"
 EOF
 chmod +x "$APPDIR/AppRun"
 

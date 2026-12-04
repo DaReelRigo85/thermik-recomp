@@ -302,7 +302,7 @@ class RelayServer:
                 self.log(f"room {code} expired")
 
     def serve_forever(self) -> None:
-        self.log(f"PW64 EU Online Relay listening on udp://{self.bind_host}:{self.bind_port}")
+        self.log(f"Thermic64 Online Relay listening on udp://{self.bind_host}:{self.bind_port}")
         while True:
             self.gc_rooms()
             try:

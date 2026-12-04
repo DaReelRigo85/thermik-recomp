@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 
-project(Pilotwings64RecompEU
+project(Thermic64Recomp
     VERSION 0.1.1
     DESCRIPTION "Native PC port of Pilotwings 64 (Europe) via static recompilation"
     LANGUAGES C CXX)
@@ -126,7 +126,7 @@ pw64_eu_adapt_file(
     "${PW64_GEN_SRC}/frontend.cpp"
     "${PW64_GEN_SRC}/frontend.cpp"
     "    recompui::config::create_general_tab(general);"
-    "    auto& general_cfg = recompui::config::create_general_tab(general);\n    general_cfg.add_bool_option(\n        \"splitscreen_2p\", \"2-Player Split-Screen\",\n        \"Top/bottom 2P split-screen for all 7 vehicles (Hang Glider, Rocket Belt, Gyrocopter, Cannonball, Sky Diving, Birdman, Jumble Hopper). Uses Pad 1 + Pad 2 (or WASD + Space for P2).\",\n        pw64::splitscreen::is_enabled());\n    general_cfg.add_option_change_callback(\n        \"splitscreen_2p\",\n        [](recomp::config::ConfigValueVariant value, recomp::config::ConfigValueVariant,\n           recomp::config::OptionChangeContext) {\n            if (const bool* enabled = std::get_if<bool>(&value)) {\n                const char* env = std::getenv(\"PW64_SPLIT\");\n                if (env != nullptr && env[0] != '\\0') {\n                    pw64::splitscreen::set_enabled(std::string_view(env) != \"0\");\n                } else {\n                    pw64::splitscreen::set_enabled(*enabled);\n                }\n            }\n        });\n    general_cfg.add_enum_option(\n        \"splitscreen_collision\", \"2P Player Collision\",\n        \"Controls what happens when Player 1 and Player 2 touch in 2-Player Split-Screen or Online Multiplayer: Off (ghost through), Bounce (elastic knockback, default), or Crash (hard impact).\",\n        {\n            { 0u, \"off\", \"Off\" },\n            { 1u, \"bounce\", \"Bounce\" },\n            { 2u, \"crash\", \"Crash\" },\n        },\n        static_cast<uint32_t>(pw64::splitscreen::get_collision_mode()));\n    general_cfg.add_option_change_callback(\n        \"splitscreen_collision\",\n        [](recomp::config::ConfigValueVariant value, recomp::config::ConfigValueVariant,\n           recomp::config::OptionChangeContext) {\n            if (const uint32_t* mode = std::get_if<uint32_t>(&value)) {\n                const char* env = std::getenv(\"PW64_SPLIT_COLLISION\");\n                if (env != nullptr && env[0] != '\\0') {\n                    uint32_t ov = 1u;\n                    if (std::string_view(env) == \"0\" || std::string_view(env) == \"off\") ov = 0u;\n                    else if (std::string_view(env) == \"2\" || std::string_view(env) == \"crash\") ov = 2u;\n                    pw64::splitscreen::set_collision_mode(static_cast<pw64::splitscreen::CollisionMode>(ov));\n                } else {\n                    pw64::splitscreen::set_collision_mode(static_cast<pw64::splitscreen::CollisionMode>(*mode));\n                }\n            }\n        });\n    auto& online_cfg = recompui::config::create_config_tab(\"Online\", \"online\", false);\n    online_cfg.add_string_option(\n        \"online_relay_server\", \"Online Relay Server (host:port)\",\n        \"UDP relay server address used for 6-character Internet lobby codes (e.g. relay.example.com:46464 or 127.0.0.1:46464). Can also be overridden with PW64_ONLINE_RELAY.\",\n        pw64::online::get_relay_server());\n    online_cfg.add_option_change_callback(\n        \"online_relay_server\",\n        [](recomp::config::ConfigValueVariant value, recomp::config::ConfigValueVariant,\n           recomp::config::OptionChangeContext) {\n            if (const std::string* addr = std::get_if<std::string>(&value)) {\n                const char* env = std::getenv(\"PW64_ONLINE_RELAY\");\n                if (env != nullptr && env[0] != '\\0') {\n                    pw64::online::set_relay_server(env);\n                } else if (!addr->empty()) {\n                    pw64::online::set_relay_server(*addr);\n                }\n            }\n        });")
+    "    auto& general_cfg = recompui::config::create_general_tab(general);\n    general_cfg.add_bool_option(\n        \"splitscreen_2p\", \"2-Player Split-Screen\",\n        \"Top/bottom 2P split-screen for all 7 vehicles (Hang Glider, Rocket Belt, Gyrocopter, Cannonball, Sky Diving, Birdman, Jumble Hopper). Uses Pad 1 + Pad 2 (or WASD + Space for P2).\",\n        pw64::splitscreen::is_enabled());\n    general_cfg.add_option_change_callback(\n        \"splitscreen_2p\",\n        [](recomp::config::ConfigValueVariant value, recomp::config::ConfigValueVariant,\n           recomp::config::OptionChangeContext) {\n            if (const bool* enabled = std::get_if<bool>(&value)) {\n                const char* env = std::getenv(\"PW64_SPLIT\");\n                if (env != nullptr && env[0] != '\\0') {\n                    pw64::splitscreen::set_enabled(std::string_view(env) != \"0\");\n                } else {\n                    pw64::splitscreen::set_enabled(*enabled);\n                }\n            }\n        });\n    general_cfg.add_enum_option(\n        \"splitscreen_collision\", \"2P Player Collision\",\n        \"Controls what happens when Player 1 and Player 2 touch in 2-Player Split-Screen or Online Multiplayer: Off (ghost through), Bounce (elastic knockback, default), or Crash (hard impact).\",\n        {\n            { 0u, \"off\", \"Off\" },\n            { 1u, \"bounce\", \"Bounce\" },\n            { 2u, \"crash\", \"Crash\" },\n        },\n        static_cast<uint32_t>(pw64::splitscreen::get_collision_mode()));\n    general_cfg.add_option_change_callback(\n        \"splitscreen_collision\",\n        [](recomp::config::ConfigValueVariant value, recomp::config::ConfigValueVariant,\n           recomp::config::OptionChangeContext) {\n            if (const uint32_t* mode = std::get_if<uint32_t>(&value)) {\n                const char* env = std::getenv(\"PW64_SPLIT_COLLISION\");\n                if (env != nullptr && env[0] != '\\0') {\n                    uint32_t ov = 1u;\n                    if (std::string_view(env) == \"0\" || std::string_view(env) == \"off\") ov = 0u;\n                    else if (std::string_view(env) == \"2\" || std::string_view(env) == \"crash\") ov = 2u;\n                    pw64::splitscreen::set_collision_mode(static_cast<pw64::splitscreen::CollisionMode>(ov));\n                } else {\n                    pw64::splitscreen::set_collision_mode(static_cast<pw64::splitscreen::CollisionMode>(*mode));\n                }\n            }\n        });\n    auto& online_cfg = recompui::config::create_config_tab(\"Online\", \"online\", false);\n    online_cfg.add_string_option(\n        \"online_relay_server\", \"Online Relay Server (host:port)\",\n        \"UDP relay server address used for 6-character Internet lobby codes (e.g. relay.example.com:46464 or 127.0.0.1:46464). Can also be overridden with THERMIC64_ONLINE_RELAY.\",\n        pw64::online::get_relay_server());\n    online_cfg.add_option_change_callback(\n        \"online_relay_server\",\n        [](recomp::config::ConfigValueVariant value, recomp::config::ConfigValueVariant,\n           recomp::config::OptionChangeContext) {\n            if (const std::string* addr = std::get_if<std::string>(&value)) {\n                const char* env = std::getenv(\"THERMIC64_ONLINE_RELAY\");\n                if (env != nullptr && env[0] != '\\0') {\n                    pw64::online::set_relay_server(env);\n                } else if (!addr->empty()) {\n                    pw64::online::set_relay_server(*addr);\n                }\n            }\n        });")
 
 pw64_eu_adapt_file(
     "${PW64_ROOT_DIR}/src/testdrive.cpp"
@@ -154,8 +154,8 @@ pw64_eu_adapt_file(
     "#include \"../RecompiledFuncs/recomp_overlays.inl\""
     "#include \"${PW64_EU_DIR}/RecompiledFuncs/recomp_overlays.inl\"")
 
-# The name the player sees: window title, menu and --version. The program id
-# (and with it the folder for settings and saves) stays as it is.
+# Name of this project instead of the base project's: window title, menu,
+# --version, program id, folder for settings and saves, and log file.
 foreach(_named callbacks.cpp frontend.cpp main.cpp)
     pw64_eu_adapt_file(
         "${PW64_GEN_SRC}/${_named}"
@@ -163,6 +163,28 @@ foreach(_named callbacks.cpp frontend.cpp main.cpp)
         "Pilotwings 64: Recompiled"
         "Thermic64: Recompiled")
 endforeach()
+
+# The base project's program id.
+set(_base_id "Pilotwings64Recomp")
+pw64_eu_adapt_file(
+    "${PW64_ROOT_DIR}/src/renderer.cpp"
+    "${PW64_GEN_SRC}/renderer.cpp"
+    "\"${_base_id}\""
+    "\"Thermic64Recomp\"")
+
+foreach(_named frontend.cpp main.cpp)
+    pw64_eu_adapt_file(
+        "${PW64_GEN_SRC}/${_named}"
+        "${PW64_GEN_SRC}/${_named}"
+        "${_base_id}"
+        "Thermic64Recomp")
+endforeach()
+
+pw64_eu_adapt_file(
+    "${PW64_GEN_SRC}/main.cpp"
+    "${PW64_GEN_SRC}/main.cpp"
+    "pw64.log"
+    "thermic64.log")
 
 pw64_eu_adapt_file(
     "${PW64_GEN_SRC}/main.cpp"
@@ -212,7 +234,7 @@ if(PW64_WITH_RECOMPILED)
 endif()
 
 # ---------------------------------------------------------------------------
-#  Executable (same name Pilotwings64Recomp so make_appimage.sh works out-of-the-box)
+#  Executable
 # ---------------------------------------------------------------------------
 set(PW64_SOURCES
     "${PW64_GEN_SRC}/main.cpp"
@@ -221,7 +243,7 @@ set(PW64_SOURCES
 
 if(PW64_WITH_RUNTIME AND PW64_WITH_RECOMPILED)
     list(APPEND PW64_SOURCES
-        "${PW64_ROOT_DIR}/src/renderer.cpp"
+        "${PW64_GEN_SRC}/renderer.cpp"
         "${PW64_GEN_SRC}/callbacks.cpp"
         "${PW64_GEN_SRC}/sections.cpp"
         "${PW64_ROOT_DIR}/src/libultra_stubs.cpp"
@@ -252,40 +274,40 @@ endif()
 
 include("${PW64_EU_DIR}/cmake/gfx_modern.cmake")
 
-add_executable(Pilotwings64Recomp ${PW64_SOURCES})
+add_executable(Thermic64Recomp ${PW64_SOURCES})
 if(UNIX AND NOT APPLE)
-    target_link_options(Pilotwings64Recomp PRIVATE -rdynamic)
-    target_link_libraries(Pilotwings64Recomp PRIVATE dl)
+    target_link_options(Thermic64Recomp PRIVATE -rdynamic)
+    target_link_libraries(Thermic64Recomp PRIVATE dl)
 endif()
 
-set(PW64_ASSET_DIR "$<TARGET_FILE_DIR:Pilotwings64Recomp>/assets")
+set(PW64_ASSET_DIR "$<TARGET_FILE_DIR:Thermic64Recomp>/assets")
 
 # eu/include FIRST so eu/include/pw64/rom.h overrides ../include/pw64/rom.h
-target_include_directories(Pilotwings64Recomp PRIVATE
+target_include_directories(Thermic64Recomp PRIVATE
     "${PW64_EU_DIR}/include"
     "${PW64_ROOT_DIR}/include")
 
-target_compile_definitions(Pilotwings64Recomp PRIVATE
+target_compile_definitions(Thermic64Recomp PRIVATE
     PW64_VERSION="${PROJECT_VERSION}-eu"
     PW64_VERSION_MAJOR=${PROJECT_VERSION_MAJOR}
     PW64_VERSION_MINOR=${PROJECT_VERSION_MINOR}
     PW64_VERSION_PATCH=${PROJECT_VERSION_PATCH})
 
 if(TARGET SDL2::SDL2)
-    target_link_libraries(Pilotwings64Recomp PRIVATE SDL2::SDL2)
+    target_link_libraries(Thermic64Recomp PRIVATE SDL2::SDL2)
 else()
-    target_include_directories(Pilotwings64Recomp PRIVATE ${SDL2_INCLUDE_DIRS})
-    target_link_libraries(Pilotwings64Recomp PRIVATE ${SDL2_LIBRARIES})
+    target_include_directories(Thermic64Recomp PRIVATE ${SDL2_INCLUDE_DIRS})
+    target_link_libraries(Thermic64Recomp PRIVATE ${SDL2_LIBRARIES})
 endif()
 
 if(PW64_WITH_RUNTIME)
-    target_link_libraries(Pilotwings64Recomp PRIVATE rt64 ultramodern librecomp)
-    target_compile_definitions(Pilotwings64Recomp PRIVATE
+    target_link_libraries(Thermic64Recomp PRIVATE rt64 ultramodern librecomp)
+    target_compile_definitions(Thermic64Recomp PRIVATE
         PW64_WITH_RUNTIME=1
         HLSL_CPU
         FFX_GCC
         IMGUI_IMPL_VULKAN_NO_PROTOTYPES)
-    target_include_directories(Pilotwings64Recomp PRIVATE
+    target_include_directories(Thermic64Recomp PRIVATE
         "${PW64_LIB_DIR}/RT64/include"
         "${PW64_LIB_DIR}/RT64/src"
         "${PW64_LIB_DIR}/RT64/src/contrib"
@@ -301,9 +323,9 @@ if(PW64_WITH_RUNTIME)
 endif()
 
 if(PW64_WITH_FRONTEND)
-    target_compile_definitions(Pilotwings64Recomp PRIVATE PW64_WITH_FRONTEND=1)
-    target_link_libraries(Pilotwings64Recomp PRIVATE recompui recompinput)
-    target_include_directories(Pilotwings64Recomp PRIVATE
+    target_compile_definitions(Thermic64Recomp PRIVATE PW64_WITH_FRONTEND=1)
+    target_link_libraries(Thermic64Recomp PRIVATE recompui recompinput)
+    target_include_directories(Thermic64Recomp PRIVATE
         "${PW64_LIB_DIR}/RecompFrontend/recompui/include"
         "${PW64_LIB_DIR}/RecompFrontend/recompinput/include")
 
@@ -327,19 +349,19 @@ if(PW64_WITH_FRONTEND)
                 "${PW64_ROOT_DIR}/assets/promptfont/LICENSE.txt"
                 "${PW64_ASSET_DIR}/promptfont"
         COMMENT "Staging frontend assets for EU build")
-    add_dependencies(Pilotwings64Recomp pw64_assets)
+    add_dependencies(Thermic64Recomp pw64_assets)
 endif()
 
 if(PW64_WITH_RECOMPILED)
     if(PW64_WITH_RUNTIME AND UNIX AND NOT APPLE)
-        target_link_libraries(Pilotwings64Recomp PRIVATE
+        target_link_libraries(Thermic64Recomp PRIVATE
             -Wl,--start-group pw64_recompiled librecomp -Wl,--end-group)
     else()
-        target_link_libraries(Pilotwings64Recomp PRIVATE pw64_recompiled)
+        target_link_libraries(Thermic64Recomp PRIVATE pw64_recompiled)
     endif()
-    target_compile_definitions(Pilotwings64Recomp PRIVATE PW64_WITH_RECOMPILED=1)
+    target_compile_definitions(Thermic64Recomp PRIVATE PW64_WITH_RECOMPILED=1)
 endif()
 
-message(STATUS "Pilotwings64Recomp (EU) configuration:")
+message(STATUS "Thermic64Recomp (EU) configuration:")
 message(STATUS "  compiler          ${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}")
 message(STATUS "  patches           ${PW64_WITH_PATCHES}")

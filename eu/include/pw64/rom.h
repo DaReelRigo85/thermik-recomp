@@ -41,8 +41,8 @@ bool verify(const RomHeader& header, std::vector<std::string>& problems);
 
 // XXH3-64 of the big-endian Pilotwings 64 (Europe) .z64 image.
 inline constexpr uint64_t kRomHash = 0xE4448DEC4A0BA0FFULL;
-inline constexpr char8_t  kGameId[] = u8"pilotwings64.eu";
-inline constexpr char     kModGameId[] = "pilotwings64-eu";
+inline constexpr char8_t  kGameId[] = u8"thermic64.eu";
+inline constexpr char     kModGameId[] = "thermic64";
 inline constexpr char     kDisplayName[] = "Pilotwings 64 (Europe)";
 
 inline constexpr uint32_t kEntrypoint = 0x80200050u;

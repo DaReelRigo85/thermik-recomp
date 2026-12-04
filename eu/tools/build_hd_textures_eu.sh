@@ -17,7 +17,7 @@ fi
 ROM_PATH="$1"
 shift
 
-OUT_RTZ="$EU_DIR/dist/Pilotwings64_HD_EU.rtz"
+OUT_RTZ="$EU_DIR/dist/Thermic64_HD_EU.rtz"
 if [ $# -ge 1 ] && [[ "$1" != --* ]]; then
     OUT_RTZ="$1"
     shift

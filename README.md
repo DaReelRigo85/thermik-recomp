@@ -73,7 +73,7 @@ The US and Japanese versions do not work with these releases.
 - `python3`, `tar`, `xz` and `bubblewrap` (`bwrap`)
 - An internet connection during setup
 - Several GB of free disk space, and about 2 GB of memory per parallel compile
-  job. The setup picks the number of jobs itself; `PW64_JOBS` overrides it.
+  job. The setup picks the number of jobs itself; `THERMIC64_JOBS` overrides it.
 
 Windows and macOS are not supported yet.
 
@@ -205,7 +205,7 @@ these ways:
 - the **Online Relay Server** field in the settings tab **Online**
 - a text file with one line `host:port`, picked during Easy Setup, or saved as
   `relay.txt` in the data folder
-- the option `--relay host:port`, or the variable `PW64_ONLINE_RELAY`
+- the option `--relay host:port`, or the variable `THERMIC64_ONLINE_RELAY`
 
 A value saved in the **Online** tab may take precedence over a new default.
 
@@ -224,18 +224,18 @@ repository and a C++ compiler:
 bash eu/tools/build_hd_textures_eu.sh "/path/to/rom.z64"
 ```
 
-The result is `eu/dist/Pilotwings64_HD_EU.rtz`. Copy it into the `mods` folder
+The result is `eu/dist/Thermic64_HD_EU.rtz`. Copy it into the `mods` folder
 in your game data. It is derived from the game's textures, so do not share it.
 
 ## Your files
 
-Settings, saves and mods are in a folder named `Pilotwings64Recomp` inside the
+Settings, saves and mods are in a folder named `Thermic64Recomp` inside the
 data folder:
 
 | Installation | Data folder |
 |---|---|
 | RecompLauncher | `recompdata` inside the game's folder |
-| Standalone release | `~/.local/share/pw64eu-recomp` |
+| Standalone release | `~/.local/share/thermic64-recomp` |
 | Built from source | `~/.local/share` |
 
 With RecompLauncher or the standalone release, the data folder also holds the
@@ -249,7 +249,7 @@ built game, your ROM copy and `build.log`.
 | "Not Pilotwings 64 (Europe)" | Check the SHA-1 above. Only the European version works. |
 | "bubblewrap (bwrap) is missing" | Install `bubblewrap` with your package manager. |
 | "The build sandbox could not start" | This can happen inside a Flatpak. Run the AppImage directly instead. |
-| Compiling is killed or the machine freezes | Set `PW64_JOBS=2`. |
+| Compiling is killed or the machine freezes | Set `THERMIC64_JOBS=2`. |
 | "This game was built by another version" | Run the setup again. |
 | Online: cannot connect | Check the relay address at the bottom of the **Online** screen. |
 
@@ -263,7 +263,7 @@ cd thermik-recomp
 bash tools/setup_linux.sh --install
 sudo apt install build-essential
 bash eu/tools/build_linux_eu.sh "/path/to/Pilotwings 64 (Europe).z64"
-./eu/build-linux/Pilotwings64Recomp
+./eu/build-linux/Thermic64Recomp
 ```
 
 A release (tarball and AppImage) is assembled with

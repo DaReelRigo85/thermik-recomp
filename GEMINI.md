@@ -12,15 +12,18 @@ EU-ROM, gebaut wird auf seinem Rechner. Linux/Steam Deck zuerst, Windows später
 ## Regeln
 
 - Antworten und Notizen auf Deutsch.
-- Sichtbarer Name: „Thermic64: Recompiled“, Release-Dateien `thermic64-recomp-*`.
-  Interne Kennungen bleiben aus Kompatibilität: Programm und Programm-ID
-  `Pilotwings64Recomp`, Startprogramm `PW64EU`, Datenordner `pw64eu-recomp`,
-  Mod-ID `pilotwings64-eu`, Präfix `PW64_`. Im Basiscode (`src/`) nichts
-  umbenennen; `eu/CMakeLists.txt` ersetzt den Namen in den EU-Kopien.
+- Name: „Thermic64: Recompiled“. Programm und Programm-ID `Thermic64Recomp`,
+  Startprogramm `eu/launcher/Thermic64`, Datenordner `thermic64-recomp`, Mod-ID
+  `thermic64`, Release-Dateien `thermic64-recomp-*`. Alte Installationen und
+  Spielstände werden bewusst nicht übernommen. Im Code bleiben `pw64`/`PW64_`
+  (Namensraum, Makros, Entwickler-Variablen) und im Relay-Protokoll die Kennung
+  `PW64`, damit das laufende Relay weiter passt. Im Basiscode (`src/`) nichts
+  umbenennen; `eu/CMakeLists.txt` ersetzt die Namen in den EU-Kopien.
+  Ältere Notizen unten verwenden bereits die neuen Namen.
 - Das Repo soll öffentlich werden: keine privaten Daten committen (Klarnamen,
   lokale Pfade mit Benutzernamen, Rechnernamen, IPs, Freigaben, Zugangsdaten).
-  Eigene Sync-Werte für `eu/tools/launch_pw64.sh` stehen in
-  `~/.config/pw64-sync.conf`.
+  Eigene Sync-Werte für `eu/tools/launch_thermic64.sh` stehen in
+  `~/.config/thermic64-sync.conf`.
 - Tokens sparen: nur betroffene Dateien lesen, vorhandene `eu/`-Skripte aufrufen
   statt neu schreiben, nach jedem Paket ein Commit und kurzer Stopp.
 - Entwickelt wird auf `nightly` oder einem Feature-Branch. Nach `main` kommt nur,
@@ -99,12 +102,12 @@ Launcher selbst nicht ausprobiert:
 | `eu-splitscreen-poc`: Standard-Relay in `eu/src/online_host.cpp` auf `dismissed-carey.tun.ply.gg:35476`, Hinweis in `eu/server/README.md` | Wunsch des Projektinhabers: andere sollen ohne Konfiguration online spielen können. Der Fallback-Port 46464 für Eingaben ohne Port und der Serverport bleiben unverändert |
 | Branch `eu-installer` von `eu-splitscreen-poc` angelegt | Basis mit Splitscreen und Online-Multiplayer |
 | `eu-gfx-modern` gemergt | Grafik-Mods (Classic/Modern-Umschaltung, HD-Texturpakete) sollen enthalten sein |
-| Konflikt in `eu/tools/launch_pw64.sh`: GFX-Version übernommen | Ergänzt den Mod-Sync; Kanal-Umschaltung bleibt erhalten |
+| Konflikt in `eu/tools/launch_thermic64.sh`: GFX-Version übernommen | Ergänzt den Mod-Sync; Kanal-Umschaltung bleibt erhalten |
 | `main` gemergt | Damit kein Stand fehlt |
 
 ### Prüfstand
 
-- `bash -n eu/tools/launch_pw64.sh` ohne Fehler.
+- `bash -n eu/tools/launch_thermic64.sh` ohne Fehler.
 - Alle `pw64_eu_adapt_file`-Aufrufe aus `eu/CMakeLists.txt` und
   `eu/cmake/gfx_modern.cmake` mit `cmake -P` nachgestellt: jeder Textanker wird
   gefunden (Frontend, Runtime und rekompilierter Code an).
@@ -114,13 +117,13 @@ Launcher selbst nicht ausprobiert:
 
 | Was | Warum |
 |---|---|
-| `eu/launcher/PW64EU` (Python, nur Standardbibliothek): `--prepare`, `--play`, Standalone-Start, `--make-folder` | RecompLauncher verlangt **ein** Programm, das baut und startet |
+| `eu/launcher/Thermic64` (Python, nur Standardbibliothek): `--prepare`, `--play`, Standalone-Start, `--make-folder` | RecompLauncher verlangt **ein** Programm, das baut und startet |
 | Quellen werden nach `{data}/src` kopiert, dort läuft unverändert `eu/tools/build_linux_eu.sh`; danach wird `src` gelöscht | Nichts in `{install}` verändern, vorhandene Skripte nicht neu schreiben |
 | Jede Bibliothek unter `lib/` bekommt in der Kopie ein eigenes `git init` + `git add` | `tools/patch_*.py` nutzen `git apply` und `git checkout` |
 | RecompFrontend wird beim Einrichten auf dem festgelegten Commit geladen (`--accept-downloads`), Cache in `{data}/cache` | Keine veröffentlichte Lizenz, daher nicht mitliefern |
 | `XDG_DATA_HOME={data}` beim Start | Einstellungen und Spielstände bleiben im Datenordner, ohne C++-Änderung |
 | ROM wird geprüft, als `{data}/build/pw64.eu.z64` behalten (`keeps_copy`) und beim Start übergeben | Neubau nach Updates ohne erneute Auswahl; `--launcher` öffnet das Menü |
-| Relay: `--relay`, sonst `PW64_ONLINE_RELAY`, sonst `--relay-file`, sonst `{data}/relay.txt`, sonst eingebauter Standard | Optional eigenes Relay |
+| Relay: `--relay`, sonst `THERMIC64_ONLINE_RELAY`, sonst `--relay-file`, sonst `{data}/relay.txt`, sonst eingebauter Standard | Optional eigenes Relay |
 | `eu/launcher/recomplauncher.json` | Einrichtung und Start im Launcher |
 
 ### Prüfstand Paket 2
@@ -140,8 +143,8 @@ Launcher selbst nicht ausprobiert:
 | Was | Warum |
 |---|---|
 | `eu/launcher/make_release.sh <Version>`: Ubuntu-24.04-Rootfs per `debootstrap` mit Toolchain, Headern und splat, dazu Release-Ordner, `.tar.gz` und AppImage | SteamOS hat keine verlässliche Build-Umgebung; ein Rootfs vermeidet Pfad-Umbauten. glibc 2.39 liegt unter SteamOS 2.41 |
-| `PW64EU` baut innerhalb des Rootfs mit `bwrap`; RecompFrontend wird auch darin geladen | Spieler braucht weder Compiler noch Root. Vom System nötig: `python3`, `tar`, `xz`, `bwrap` |
-| Parallele Jobs: etwa 2 GB RAM je Job (`PW64_JOBS` überschreibt) | Speicherabbrüche vermeiden |
+| `Thermic64` baut innerhalb des Rootfs mit `bwrap`; RecompFrontend wird auch darin geladen | Spieler braucht weder Compiler noch Root. Vom System nötig: `python3`, `tar`, `xz`, `bwrap` |
+| Parallele Jobs: etwa 2 GB RAM je Job (`THERMIC64_JOBS` überschreibt) | Speicherabbrüche vermeiden |
 | Rootfs wird nach erfolgreichem Build gelöscht | Platz sparen; nach Updates neu entpackt |
 | `--make-folder` kopiert nur von git verfolgte Dateien | Eine US-ROM oder Bauergebnisse in `lib/Pilotwings64Decomp` dürfen nie ins Release |
 | Aus gemountetem AppImage werden die Quellen nach `{data}/cache/release` kopiert | FUSE-Mounts lassen sich vermutlich nicht zuverlässig in die Sandbox binden |
@@ -161,7 +164,7 @@ Launcher selbst nicht ausprobiert:
 ## Erledigt (Release-Pipeline, erste Fassung)
 
 - Abgelöst durch `eu-release.yml` (siehe oben).
-- `PW64EU --play` zeigt bei abweichender build_id einen Hinweis (kdialog/zenity,
+- `Thermic64 --play` zeigt bei abweichender build_id einen Hinweis (kdialog/zenity,
   max. 60 s) und startet dann den alten Bau. Mit Attrappen getestet.
 
 ## Erledigt (Fix: Leerzeichen im Pfad)
@@ -169,14 +172,14 @@ Launcher selbst nicht ausprobiert:
 - Einrichtung im RecompLauncher brach auf dem Steam Deck beim Bauen ab: Der
   Bibliotheksordner `Recomp Library` hat ein Leerzeichen, RT64 ruft den
   Shader-Compiler dann als `"LD_LIBRARY_PATH=..."` auf (`/bin/sh: not found`).
-- `PW64EU` bindet den Datenordner in der Sandbox nach `/pw64data`; Ausgaben
+- `Thermic64` bindet den Datenordner in der Sandbox nach `/thermic64data`; Ausgaben
   werden auf den echten Pfad zurückübersetzt. Ohne Sandbox: sofortiger Abbruch
   bei Leerzeichen.
-- Geprüft: mit dem Rootfs aus dem Release unter `/pw64data` alle 706 Schritte der
+- Geprüft: mit dem Rootfs aus dem Release unter `/thermic64data` alle 706 Schritte der
   Bibliotheken gebaut (ohne ROM); Sandbox-Aufruf mit Attrappe statt `bwrap`.
   **Nicht getestet:** Hauptprogramm bauen/linken, echtes `bwrap`, Steam Deck.
 - Nachtrag: Der Nutzer meldet am 04.12.2026, dass es jetzt geht. Er hat dafür
-  `PW64EU` und `submodules.json` aus dem neuen AppImage in den vorhandenen
+  `Thermic64` und `submodules.json` aus dem neuen AppImage in den vorhandenen
   Spielordner kopiert.
 
 ## Als Nächstes

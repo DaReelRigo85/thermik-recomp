@@ -83,7 +83,7 @@ fi
 echo "=== release folder ==="
 FOLDER="$OUT/$NAME"
 rm -rf "${FOLDER:?}"
-python3 eu/launcher/PW64EU --make-folder "$FOLDER"
+python3 eu/launcher/Thermic64 --make-folder "$FOLDER"
 cp "$ARCHIVE" "$FOLDER/rootfs.tar.xz"
 sha256sum "$ARCHIVE" | cut -c1-12 > "$FOLDER/rootfs.id"
 [ -f "$WORK/packages.txt" ] && cp "$WORK/packages.txt" "$FOLDER/rootfs-packages.txt"
@@ -110,19 +110,19 @@ if [ -z "${NO_APPIMAGE:-}" ]; then
     cat > "$APPDIR/AppRun" << 'RUN'
 #!/bin/sh
 HERE="$(dirname "$(readlink -f "$0")")"
-exec python3 "$HERE/PW64EU" "$@"
+exec python3 "$HERE/Thermic64" "$@"
 RUN
     chmod +x "$APPDIR/AppRun"
-    cat > "$APPDIR/PW64EU.desktop" << 'DESKTOP'
+    cat > "$APPDIR/Thermic64.desktop" << 'DESKTOP'
 [Desktop Entry]
 Type=Application
 Name=Thermic64: Recompiled
-Exec=PW64EU
-Icon=PW64EU
+Exec=Thermic64
+Icon=Thermic64
 Categories=Game;
 Terminal=false
 DESKTOP
-    cp "$EU_DIR/launcher/PW64EU.png" "$APPDIR/PW64EU.png"
+    cp "$EU_DIR/launcher/Thermic64.png" "$APPDIR/Thermic64.png"
     ARCH=x86_64 "$TOOL" --appimage-extract-and-run "$APPDIR" "$OUT/$NAME.AppImage"
     rm -rf "${APPDIR:?}"
 fi

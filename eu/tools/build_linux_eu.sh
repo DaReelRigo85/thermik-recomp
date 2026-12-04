@@ -5,7 +5,7 @@
 #
 # Environment:
 #   PW64_BUILD_DIR      build dir relative to repo root (default: eu/build-linux)
-#   PW64_JOBS           parallelism (default: nproc)
+#   THERMIC64_JOBS           parallelism (default: nproc)
 #   PW64_CC, PW64_CXX   compiler override (default: newest Clang)
 set -euo pipefail
 
@@ -23,7 +23,7 @@ for arg in "$@"; do
 done
 
 BUILD_DIR="${PW64_BUILD_DIR:-$EU_DIR/build-linux}"
-JOBS="${PW64_JOBS:-$(nproc)}"
+JOBS="${THERMIC64_JOBS:-$(nproc)}"
 
 if [ -n "${PW64_CC:-}" ] && [ -n "${PW64_CXX:-}" ]; then
     CC="$PW64_CC"
@@ -81,7 +81,7 @@ cmake -S "$EU_DIR" -B "$BUILD_DIR" -G Ninja \
 
 echo
 echo "=== build (EU) ==="
-cmake --build "$BUILD_DIR" --target Pilotwings64Recomp -j "$JOBS"
+cmake --build "$BUILD_DIR" --target Thermic64Recomp -j "$JOBS"
 
 echo
-echo "Built EU: $BUILD_DIR/Pilotwings64Recomp"
+echo "Built EU: $BUILD_DIR/Thermic64Recomp"

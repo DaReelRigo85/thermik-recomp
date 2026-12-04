@@ -17,7 +17,7 @@ All EU configuration, symbols, scripts, and build logic live exclusively under `
 bash eu/tools/build_linux_eu.sh ~/roms/pw64.eu.z64
 
 # Run
-./eu/build-linux/Pilotwings64Recomp
+./eu/build-linux/Thermic64Recomp
 
 # Package SteamOS AppImage (checks glibc <= 2.41)
 bash eu/tools/make_appimage_eu.sh 0.1.1-eu

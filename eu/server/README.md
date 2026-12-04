@@ -7,14 +7,14 @@ Spieler (PC, Linux, Steam Deck) benötigen **kein Port-Forwarding** — beide Cl
 ## Schnellstart (lokal oder VPS)
 
 ```bash
-python3 pw64_relay.py --host 0.0.0.0 --port 46464
+python3 thermic64_relay.py --host 0.0.0.0 --port 46464
 ```
 
 ## Docker (z. B. VPS, Raspberry Pi, Homelab)
 
 ```bash
-docker build -t pw64-relay .
-docker run -d --name pw64-relay --restart unless-stopped -p 46464:46464/udp pw64-relay
+docker build -t thermic64-relay .
+docker run -d --name thermic64-relay --restart unless-stopped -p 46464:46464/udp thermic64-relay
 ```
 
 ## Im Spiel konfigurieren
@@ -22,7 +22,7 @@ docker run -d --name pw64-relay --restart unless-stopped -p 46464:46464/udp pw64
 Standard-Relay im Client: `dismissed-carey.tun.ply.gg:35476` (UDP). Ein eigener Server kann wie folgt eingestellt werden; ein bereits gespeicherter Wert im Tab `Online` muss ggf. von Hand geändert werden.
 
 1. Im Spiel **Einstellungen (`Esc` / Launcher) → Tab `Online`** öffnen.
-2. **Relay Server** auf `<deine-domain-oder-ip>:46464` setzen (oder per Umgebungsvariable `PW64_ONLINE_RELAY=host:46464`).
+2. **Relay Server** auf `<deine-domain-oder-ip>:46464` setzen (oder per Umgebungsvariable `THERMIC64_ONLINE_RELAY=host:46464`).
 3. Im Titelbildschirm **Online** wählen:
    - **Host Game**: Erzeugt einen 6-stelligen Lobby-Code.
    - **Join Game**: 6-stelligen Code per Controller oder Tastatur eingeben und verbinden.

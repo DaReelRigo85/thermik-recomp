@@ -2,7 +2,7 @@
 //
 // Strictly isolated under eu/. Uses standard POSIX UDP sockets (zero extra
 // runtime dependencies, glibc <= 2.38 compatible) to communicate with
-// eu/server/pw64_relay.py using 6-character lobby codes (A-Z without I/O, 2-9).
+// eu/server/thermic64_relay.py using 6-character lobby codes (A-Z without I/O, 2-9).
 //
 // MIPS C patches call the extern "C" bridges via eu/recomp/eu_syms.ld (0x8F002020+):
 //   - pw64_online_mode()              -> 0=offline, 1=host, 2=guest
@@ -184,7 +184,7 @@ std::string read_rdram_string(const uint8_t* rdram, gpr src_vram, size_t max_byt
 class OnlineEngine {
 public:
     OnlineEngine() {
-        const char* env_relay = std::getenv("PW64_ONLINE_RELAY");
+        const char* env_relay = std::getenv("THERMIC64_ONLINE_RELAY");
         if (env_relay != nullptr && env_relay[0] != '\0') {
             relay_addr_str_ = env_relay;
         } else {

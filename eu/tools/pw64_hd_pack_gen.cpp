@@ -1356,13 +1356,13 @@ int main(int argc, char** argv) {
     }
 
     nlohmann::json mod_json = {
-        { "game_id", "pilotwings64-eu" },
-        { "id", "pw64_eu_hd_textures" },
-        { "display_name", "Pilotwings 64 HD Textures (" + std::to_string(scale) + "x)" },
+        { "game_id", "thermic64" },
+        { "id", "thermic64_hd_textures" },
+        { "display_name", "Thermic64 HD Textures (" + std::to_string(scale) + "x)" },
         { "short_description", "4x HD textures for all islands, vehicles, and 2D HUD sprites." },
         { "description", "Locally generated 4x HD texture pack for Pilotwings 64 (Europe) with seamless tiling and edge-directed upscaling. Live-toggleable via F5 / L3." },
         { "version", "0.2.0" },
-        { "authors", nlohmann::json::array({ "Thermik Recomp" }) },
+        { "authors", nlohmann::json::array({ "Thermic64: Recompiled" }) },
         { "minimum_recomp_version", "0.1.0" },
         { "enabled_by_default", true }
     };

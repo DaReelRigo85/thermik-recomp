@@ -3,10 +3,10 @@
 
 One program for RecompLauncher and for standalone use (Linux / Steam Deck).
 
-  PW64EU                          standalone: ask for the ROM if needed, then play
-  PW64EU --prepare --game=<rom>   build (no window, prints "progress <0-1> text")
-  PW64EU --play [game args]       start the built game
-  PW64EU --make-folder <dir>      developer: assemble a release folder
+  Thermic64                          standalone: ask for the ROM if needed, then play
+  Thermic64 --prepare --game=<rom>   build (no window, prints "progress <0-1> text")
+  Thermic64 --play [game args]       start the built game
+  Thermic64 --make-folder <dir>      developer: assemble a release folder
 
 Options: --data <dir>, --accept-downloads, --relay host:port, --relay-file <file>
 Contains no game data. Everything it writes goes into the data folder.
@@ -15,13 +15,13 @@ import collections, hashlib, json, os, re, shutil, subprocess, sys, zipfile
 from pathlib import Path
 
 EU_SHA1 = "fa4e0a1941eea83e09ca00197569e2464d70ecb0"
-EXE = "Pilotwings64Recomp"
+EXE = "Thermic64Recomp"
 HERE = Path(__file__).resolve().parent
 SOURCE = HERE / "source" if (HERE / "source").is_dir() else HERE.parents[1]
 FETCHED = ["lib/RecompFrontend"]  # never shipped: no published licence
 # Where the data folder appears inside the build sandbox. The libraries' shader
 # commands break on spaces, and launcher libraries often have them in the path.
-SANDBOX_DATA = "/pw64data"
+SANDBOX_DATA = "/thermic64data"
 
 
 class Fail(Exception):
@@ -50,7 +50,7 @@ def data_dir(arg):
     if os.environ.get("RECOMPLAUNCHER_DATA"):
         return Path(os.environ["RECOMPLAUNCHER_DATA"]).resolve()
     base = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
-    return (Path(base) / "pw64eu-recomp").resolve()
+    return (Path(base) / "thermic64-recomp").resolve()
 
 
 # ------------------------------------------------------------------- ROM ----
@@ -210,7 +210,7 @@ def sandbox(data, game, accepted):
         release = staged = cache / "release"
         shutil.rmtree(staged, ignore_errors=True)
         staged.mkdir()
-        for name in ("PW64EU", "submodules.json"):
+        for name in ("Thermic64", "submodules.json"):
             shutil.copy2(HERE / name, staged / name)
         shutil.copytree(HERE / "source", staged / "source", symlinks=True)
     cmd = [bwrap, "--die-with-parent", "--bind", str(rootfs), "/", "--dev", "/dev",
@@ -224,12 +224,12 @@ def sandbox(data, game, accepted):
     env = {k: v for k, v in os.environ.items()
            if k.startswith("RECOMPLAUNCHER") or k.lower() in ("http_proxy", "https_proxy", "no_proxy")}
     env.update(PATH="/opt/splat/bin:/usr/bin:/bin", HOME="/tmp", LANG="C.UTF-8",
-               PW64EU_INSIDE="1", PW64_JOBS=os.environ.get("PW64_JOBS") or str(build_jobs()))
+               THERMIC64_INSIDE="1", THERMIC64_JOBS=os.environ.get("THERMIC64_JOBS") or str(build_jobs()))
     probe = subprocess.run(cmd + ["/bin/true"], env=env, capture_output=True, text=True)
     if probe.returncode:
         raise Fail(probe.stderr[-1500:] + "\nThe build sandbox could not start. Inside a Flatpak "
-                   "this may not work: run PW64EU once outside of it.")
-    inner = ["/opt/splat/bin/python3", str(release / "PW64EU"), "--prepare", "--data", SANDBOX_DATA]
+                   "this may not work: run Thermic64 once outside of it.")
+    inner = ["/opt/splat/bin/python3", str(release / "Thermic64"), "--prepare", "--data", SANDBOX_DATA]
     inner += [f"--game={game}"] if game else []
     inner += ["--accept-downloads"] if accepted else []
     p = subprocess.Popen(cmd + inner, env=env, text=True, errors="replace",
@@ -300,7 +300,7 @@ def prepare(data, game, accepted):
     if old == stamp and (build / EXE).is_file() and not info["build_id"].endswith("-dirty"):
         progress(1, "Already built")
         return
-    if (HERE / "rootfs.tar.xz").is_file() and not os.environ.get("PW64EU_INSIDE"):
+    if (HERE / "rootfs.tar.xz").is_file() and not os.environ.get("THERMIC64_INSIDE"):
         return sandbox(data, game, accepted)
     check_tools()
     cache, src = data / "cache", data / "src"
@@ -377,10 +377,10 @@ def play(data, relay, relay_file, rest):
     if relay:
         if not valid_relay(relay):
             raise Fail("--relay needs host:port (at most 47 characters).")
-    elif not env.get("PW64_ONLINE_RELAY"):
+    elif not env.get("THERMIC64_ONLINE_RELAY"):
         relay = (relay_file and relay_from_file(relay_file)) or relay_from_file(data / "relay.txt")
     if relay:
-        env["PW64_ONLINE_RELAY"] = relay
+        env["THERMIC64_ONLINE_RELAY"] = relay
     if (build / "lib").is_dir():
         env["LD_LIBRARY_PATH"] = os.pathsep.join(filter(None, [str(build / "lib"), env.get("LD_LIBRARY_PATH")]))
     args = [str(exe)] + ([] if "--launcher" in rest else [str(rom)]) + rest
@@ -475,7 +475,7 @@ def make_folder(out):
         raise Fail(f"{out} exists already; remove it first.")
     out.mkdir(parents=True)
     copy_tracked(out / "source", info["fetch"])
-    for name in ("PW64EU", "recomplauncher.json"):
+    for name in ("Thermic64", "recomplauncher.json"):
         shutil.copy2(HERE / name, out / name)
     (out / "submodules.json").write_text(json.dumps(info, indent=2), encoding="utf-8")
     print(f"Release folder: {out}")
@@ -509,7 +509,7 @@ def main(argv):
         kept = data / "build" / "pw64.eu.z64"
         game = opts["--game"] or (str(kept) if kept.is_file() else dialog("file", "Pilotwings 64 (Europe) ROM"))
         if not game:
-            raise Fail("First start: PW64EU --prepare --game=<rom> --accept-downloads")
+            raise Fail("First start: Thermic64 --prepare --game=<rom> --accept-downloads")
         accepted = accepted or bool(dialog("yesno", "Download RecompFrontend (no published "
                                            "licence) and other build parts?"))
         UI = progress_window()

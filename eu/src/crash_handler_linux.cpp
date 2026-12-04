@@ -4,7 +4,7 @@
 // faults in Steam Game Mode leave no trace at all. This replacement catches
 // fatal signals (SIGSEGV, SIGABRT, SIGFPE, SIGILL, SIGBUS) and unhandled C++
 // exceptions, writing the signal, faulting address, symbol, and stack trace
-// to both stderr and ~/.local/share/Pilotwings64Recomp/pw64_crash.log.
+// to both stderr and ~/.local/share/Thermic64Recomp/thermic64_crash.log.
 
 #include "pw64/crash_handler.h"
 
@@ -32,12 +32,12 @@ void init_crash_log_path() {
     const char* home = std::getenv("HOME");
     if (xdg != nullptr && *xdg != '\0') {
         std::snprintf(g_crash_log_path, sizeof(g_crash_log_path),
-                      "%s/Pilotwings64Recomp/pw64_crash.log", xdg);
+                      "%s/Thermic64Recomp/thermic64_crash.log", xdg);
     } else if (home != nullptr && *home != '\0') {
         std::snprintf(g_crash_log_path, sizeof(g_crash_log_path),
-                      "%s/.local/share/Pilotwings64Recomp/pw64_crash.log", home);
+                      "%s/.local/share/Thermic64Recomp/thermic64_crash.log", home);
     } else {
-        std::snprintf(g_crash_log_path, sizeof(g_crash_log_path), "pw64_crash.log");
+        std::snprintf(g_crash_log_path, sizeof(g_crash_log_path), "thermic64_crash.log");
     }
 }
 

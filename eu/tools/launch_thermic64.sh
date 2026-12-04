@@ -10,27 +10,27 @@
 #   3. Speichert pro Kanal ein eigenes lokales AppImage, sodass Umschalten auch
 #      offline sofort ohne erneuten Download funktioniert.
 #   4. Startet das lokale AppImage (auch offline, falls SMB nicht erreichbar).
-#   5. Laedt nach Spielende/Crash pw64.log, pw64_crash.log und sync.log in den
+#   5. Laedt nach Spielende/Crash thermic64.log, thermic64_crash.log und sync.log in den
 #      Unterordner logs/ auf dem Share hoch.
 #
 # Einrichtung auf dem Steam Deck:
-#   1. Diese Datei nach ~/Applications/launch_pw64.sh kopieren und ausfuehrbar machen:
-#        chmod +x ~/Applications/launch_pw64.sh
-#   2. Eigene Werte in ~/.config/pw64-sync.conf eintragen (sie gehoeren nicht ins
+#   1. Diese Datei nach ~/Applications/launch_thermic64.sh kopieren und ausfuehrbar machen:
+#        chmod +x ~/Applications/launch_thermic64.sh
+#   2. Eigene Werte in ~/.config/thermic64-sync.conf eintragen (sie gehoeren nicht ins
 #      Repository):
 #        SMB_HOST="<hostname-oder-ip>"
 #        SMB_SHARE="<freigabe>"
 #        SMB_SUBDIR="<ordner/in/der/freigabe>"
 #      Fuer einen lokalen Mount stattdessen SYNC_MODE="mount" und MOUNT_DIR="<pfad>".
-#      SMB-Zugangsdaten in ~/.config/pw64-smb.creds (chmod 600).
+#      SMB-Zugangsdaten in ~/.config/thermic64-smb.creds (chmod 600).
 #      Ohne diese Datei startet das Skript nur das lokale AppImage.
 #   3. Kanal-Auswahl in Steam:
-#        - Standard: "stable" (oder ueber ~/.config/pw64-channel aenderbar)
+#        - Standard: "stable" (oder ueber ~/.config/thermic64-channel aenderbar)
 #        - Zweiter Steam-Eintrag oder Startoptionen:  --nightly / --gfx
 #        - Oder Startoptionen:                        --stable
 #        - Oder Auswahl-Dialog beim Start:            --select
-#        - Oder Umgebungsvariable in Steam:           PW64_CHANNEL=gfx %command%
-#        - Oder dauerhaft im Terminal umschalten:     launch_pw64.sh --set-channel gfx
+#        - Oder Umgebungsvariable in Steam:           THERMIC64_CHANNEL=gfx %command%
+#        - Oder dauerhaft im Terminal umschalten:     launch_thermic64.sh --set-channel gfx
 
 set -uo pipefail
 
@@ -38,30 +38,30 @@ set -uo pipefail
 #  Konfiguration
 # =============================================================================
 # Eigene Einstellungen (Shell-Syntax), siehe Kopf dieser Datei
-CONFIG_FILE="${PW64_SYNC_CONFIG:-$HOME/.config/pw64-sync.conf}"
+CONFIG_FILE="${THERMIC64_SYNC_CONFIG:-$HOME/.config/thermic64-sync.conf}"
 if [ -r "$CONFIG_FILE" ]; then
     . "$CONFIG_FILE"
 fi
 
 # Sync-Modus: "smb" (direkt per smbclient) oder "mount" (lokaler Mount)
-SYNC_MODE="${PW64_SYNC_MODE:-${SYNC_MODE:-smb}}"
+SYNC_MODE="${THERMIC64_SYNC_MODE:-${SYNC_MODE:-smb}}"
 
 # Standard-Kanal ("stable" oder "nightly")
 DEFAULT_CHANNEL="stable"
-CHANNEL_FILE="${PW64_CHANNEL_FILE:-$HOME/.config/pw64-channel}"
+CHANNEL_FILE="${THERMIC64_CHANNEL_FILE:-$HOME/.config/thermic64-channel}"
 
 # --- Einstellungen fuer SYNC_MODE="smb" ---
 SMB_HOST="${SMB_HOST:-}"                        # IP oder Hostname des SMB-Servers
 SMB_SHARE="${SMB_SHARE:-}"                      # Freigabename (ohne fuehrende //)
 SMB_SUBDIR="${SMB_SUBDIR:-}"                    # Basisordner im Share (stable/, nightly/, gfx/, logs/)
-CREDS_FILE="$HOME/.config/pw64-smb.creds"       # Datei mit username/password (chmod 600)
+CREDS_FILE="$HOME/.config/thermic64-smb.creds"       # Datei mit username/password (chmod 600)
 
 # --- Einstellungen fuer SYNC_MODE="mount" ---
-MOUNT_DIR="${PW64_MOUNT_DIR:-${MOUNT_DIR:-}}"
+MOUNT_DIR="${THERMIC64_MOUNT_DIR:-${MOUNT_DIR:-}}"
 
 # --- Lokale Pfade auf dem Steam Deck ---
 LOCAL_DIR="$HOME/Applications"
-LOG_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/Pilotwings64Recomp"
+LOG_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/Thermic64Recomp"
 MODS_DIR="$LOG_DIR/mods"
 SYNC_LOG="$LOG_DIR/sync.log"
 
@@ -96,8 +96,8 @@ Optionen:
   -h, --help              Diese Hilfe anzeigen
 
 Umgebungsvariablen:
-  PW64_CHANNEL            Kanal-Override (z.B. PW64_CHANNEL=nightly %command% in Steam)
-  PW64_SYNC_MODE          "smb" (Standard) oder "mount"
+  THERMIC64_CHANNEL            Kanal-Override (z.B. THERMIC64_CHANNEL=nightly %command% in Steam)
+  THERMIC64_SYNC_MODE          "smb" (Standard) oder "mount"
 EOF
 }
 
@@ -266,13 +266,13 @@ show_error_dialog() {
 }
 
 # =============================================================================
-#  Kanal bestimmen (Prioritaet: CLI > Env > ~/.config/pw64-channel > Default)
+#  Kanal bestimmen (Prioritaet: CLI > Env > ~/.config/thermic64-channel > Default)
 # =============================================================================
 CHANNEL=""
 if [ -n "$CLI_CHANNEL" ]; then
     CHANNEL="$CLI_CHANNEL"
-elif [ -n "${PW64_CHANNEL:-}" ]; then
-    CHANNEL="$PW64_CHANNEL"
+elif [ -n "${THERMIC64_CHANNEL:-}" ]; then
+    CHANNEL="$THERMIC64_CHANNEL"
 elif [ -r "$CHANNEL_FILE" ]; then
     CHANNEL="$(awk 'NF {print $1; exit}' "$CHANNEL_FILE" 2>/dev/null || true)"
 fi
@@ -314,15 +314,8 @@ if [ "$SELECT_DIALOG" = "1" ] && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
 fi
 
 SAFE_CHANNEL="$(printf '%s' "$CHANNEL" | tr -c 'a-z0-9._-' '_')"
-APPIMAGE_NAME="Pilotwings64Recomp-${SAFE_CHANNEL}.AppImage"
+APPIMAGE_NAME="Thermic64Recomp-${SAFE_CHANNEL}.AppImage"
 LOCAL_APPIMAGE="$LOCAL_DIR/$APPIMAGE_NAME"
-
-# Migration von altem Dateinamen fuer "stable" (damit Offline-Start direkt klappt)
-LEGACY_APPIMAGE="$LOCAL_DIR/Pilotwings64Recomp-0.1.1-eu-x86_64.AppImage"
-if [ "$CHANNEL" = "stable" ] && [ ! -f "$LOCAL_APPIMAGE" ] && [ -f "$LEGACY_APPIMAGE" ]; then
-    cp -p "$LEGACY_APPIMAGE" "$LOCAL_APPIMAGE" 2>/dev/null || true
-    chmod +x "$LOCAL_APPIMAGE" 2>/dev/null || true
-fi
 
 # Subdir normalisieren (fuehrende/abschliessende Slashes entfernen)
 SMB_SUBDIR="${SMB_SUBDIR#/}"
@@ -575,13 +568,13 @@ upload_logs_smb() {
     run_smb "$SMB_META_TIMEOUT" -c "${SMB_CD_BASE}mkdir \"logs\"" >/dev/null 2>&1 || true
 
     local cmds="${SMB_CD_LOGS}"
-    [ -f "$LOG_DIR/pw64.log" ] && cmds+="put \"${LOG_DIR}/pw64.log\" \"pw64.log\"; "
-    if [ -f "$LOG_DIR/pw64_crash.log" ]; then
-        cmds+="put \"${LOG_DIR}/pw64_crash.log\" \"pw64_crash.log\"; "
+    [ -f "$LOG_DIR/thermic64.log" ] && cmds+="put \"${LOG_DIR}/thermic64.log\" \"thermic64.log\"; "
+    if [ -f "$LOG_DIR/thermic64_crash.log" ]; then
+        cmds+="put \"${LOG_DIR}/thermic64_crash.log\" \"thermic64_crash.log\"; "
         if [ "$crash_changed" = "1" ]; then
             local ts
             ts="$(date '+%Y%m%d-%H%M%S')"
-            cmds+="put \"${LOG_DIR}/pw64_crash.log\" \"pw64_crash_${ts}.log\"; "
+            cmds+="put \"${LOG_DIR}/thermic64_crash.log\" \"thermic64_crash_${ts}.log\"; "
         fi
     fi
     [ -f "$SYNC_LOG" ] && cmds+="put \"${SYNC_LOG}\" \"sync.log\"; "
@@ -596,11 +589,11 @@ upload_logs_mount() {
     [ "$OFFLINE_MODE" = "1" ] && return 0
     [ -d "$MOUNT_DIR" ] || return 0
     mkdir -p "$MOUNT_DIR/logs" 2>/dev/null || return 0
-    [ -f "$LOG_DIR/pw64.log" ] && cp -f "$LOG_DIR/pw64.log" "$MOUNT_DIR/logs/pw64.log" 2>/dev/null || true
-    if [ -f "$LOG_DIR/pw64_crash.log" ]; then
-        cp -f "$LOG_DIR/pw64_crash.log" "$MOUNT_DIR/logs/pw64_crash.log" 2>/dev/null || true
+    [ -f "$LOG_DIR/thermic64.log" ] && cp -f "$LOG_DIR/thermic64.log" "$MOUNT_DIR/logs/thermic64.log" 2>/dev/null || true
+    if [ -f "$LOG_DIR/thermic64_crash.log" ]; then
+        cp -f "$LOG_DIR/thermic64_crash.log" "$MOUNT_DIR/logs/thermic64_crash.log" 2>/dev/null || true
         if [ "$crash_changed" = "1" ]; then
-            cp -f "$LOG_DIR/pw64_crash.log" "$MOUNT_DIR/logs/pw64_crash_$(date '+%Y%m%d-%H%M%S').log" 2>/dev/null || true
+            cp -f "$LOG_DIR/thermic64_crash.log" "$MOUNT_DIR/logs/thermic64_crash_$(date '+%Y%m%d-%H%M%S').log" 2>/dev/null || true
         fi
     fi
     [ -f "$SYNC_LOG" ] && cp -f "$SYNC_LOG" "$MOUNT_DIR/logs/sync.log" 2>/dev/null || true
@@ -638,15 +631,15 @@ if [ ! -x "$LOCAL_APPIMAGE" ]; then
     exit 1
 fi
 
-CRASH_BEFORE="$(stat -c %Y "$LOG_DIR/pw64_crash.log" 2>/dev/null || echo 0)"
+CRASH_BEFORE="$(stat -c %Y "$LOG_DIR/thermic64_crash.log" 2>/dev/null || echo 0)"
 log "Starte ($CHANNEL): $LOCAL_APPIMAGE ${APP_ARGS[*]:-}"
 
 "$LOCAL_APPIMAGE" ${APP_ARGS[@]+"${APP_ARGS[@]}"}
 EXIT_CODE=$?
 
-CRASH_AFTER="$(stat -c %Y "$LOG_DIR/pw64_crash.log" 2>/dev/null || echo 0)"
+CRASH_AFTER="$(stat -c %Y "$LOG_DIR/thermic64_crash.log" 2>/dev/null || echo 0)"
 CRASH_CHANGED=0
-if [ "$CRASH_AFTER" != "$CRASH_BEFORE" ] && [ -s "$LOG_DIR/pw64_crash.log" ]; then
+if [ "$CRASH_AFTER" != "$CRASH_BEFORE" ] && [ -s "$LOG_DIR/thermic64_crash.log" ]; then
     CRASH_CHANGED=1
 fi
 log "Beendet mit Exit-Code $EXIT_CODE (Kanal=$CHANNEL, neuer Crash=$CRASH_CHANGED)."

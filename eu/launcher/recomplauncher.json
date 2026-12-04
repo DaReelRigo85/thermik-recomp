@@ -20,10 +20,10 @@
     }
   ],
   "prepare": {
-    "program": ["PW64EU"],
+    "program": ["Thermic64"],
     "args": ["--prepare", "--game={input:game}"],
     "label": "Building the game from your ROM",
-    "done": ["{data}/build/Pilotwings64Recomp", "{data}/build/stamp.json"],
+    "done": ["{data}/build/Thermic64Recomp", "{data}/build/stamp.json"],
     "keeps_copy": true,
     "options": [
       {
@@ -37,7 +37,7 @@
     ]
   },
   "start": {
-    "program": ["PW64EU"],
+    "program": ["Thermic64"],
     "args": ["--play", "--relay-file={input:relay}"]
   },
   "folders": { "game": [{ "path": "{data}/build" }] }
