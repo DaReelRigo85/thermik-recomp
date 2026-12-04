@@ -21,6 +21,10 @@ EU-ROM, gebaut wird auf seinem Rechner. Linux/Steam Deck zuerst, Windows später
   `RecompiledPatches/`, `eu/work/`, fertige Builds mit Spielcode.
 - EU-Änderungen bleiben unter `eu/`, damit US-Updates konfliktfrei bleiben
   (siehe `eu/README.md`).
+- `README.md` beschreibt seit dem 04.12.2026 dieses Projekt, nicht mehr den
+  US-Port. Bei Merges aus dem US-Repo die eigene Fassung behalten und neue
+  Funktionen dort nachtragen. Der Hinweis auf Birdman64 (MIT) in
+  `THIRD_PARTY_NOTICES.md` muss erhalten bleiben.
 
 ## Branches
 
