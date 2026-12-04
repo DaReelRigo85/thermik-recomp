@@ -1,19 +1,21 @@
-"""Run the whole setup of a Windows release with an empty stand-in for the ROM.
+"""Run the whole setup of a release (Windows or Linux) with an empty stand-in for the ROM.
 
     python eu/tools/ci/dummy_rom_test.py <release folder> <work folder>
 
 Works on a copy whose checksum is replaced. The "ROM" is only zeros, so the game
-could never run; the test shows that every shipped tool runs on Windows, from a
-folder with spaces, up to a linked program.
+could never run; the test shows that every shipped tool runs, from a folder with
+spaces, up to a linked program.
 """
-import hashlib, re, shutil, subprocess, sys
+import hashlib, os, re, shutil, subprocess, sys
 from pathlib import Path
 
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 release, work = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
 copy = work / "Recomp Library" / "Thermic64"
 data = work / "Recomp Library" / "data"
-shutil.copytree(release, copy)
+shutil.copytree(release, copy, symlinks=True)
+windows = os.name == "nt"
+launcher = [str(copy / "Thermic64.exe")] if windows else [sys.executable, str(copy / "Thermic64")]
 
 rom = bytearray(8 * 1024 * 1024)
 rom[:4] = b"\x80\x37\x12\x40"
@@ -35,20 +37,23 @@ text = re.sub(r"^\[\[patches\.(instruction|hook)\]\].*?(?=^\[|\Z)", "",
               toml.read_text(encoding="utf-8"), flags=re.S | re.M)
 toml.write_text(text, encoding="utf-8", newline="\n")
 
-result = subprocess.run([str(copy / "Thermic64.exe"), "--prepare", f"--game={rom_path}", "--data",
-                         str(data), "--accept-downloads", "--accept-ms-license"])
+result = subprocess.run([*launcher, "--prepare", f"--game={rom_path}", "--data", str(data),
+                         "--accept-downloads", *(["--accept-ms-license"] if windows else [])])
 log = data / "build.log"
 if result.returncode:
     if log.is_file():
         print("\n".join(log.read_text(encoding="utf-8", errors="replace").splitlines()[-150:]))
     sys.exit(f"setup failed with {result.returncode}")
-exe = data / "build" / "Thermic64Recomp.exe"
+exe = data / "build" / ("Thermic64Recomp.exe" if windows else "Thermic64Recomp")
 assert exe.is_file()
-version = subprocess.run([str(exe), "--version"], capture_output=True, text=True, cwd=exe.parent, timeout=60)
+env = dict(os.environ)
+if not windows:
+    env["LD_LIBRARY_PATH"] = str(exe.parent / "lib")
+version = subprocess.run([str(exe), "--version"], capture_output=True, text=True, cwd=exe.parent, env=env, timeout=60)
 print("--version:", version.returncode, version.stdout, version.stderr)
-if version.returncode < 0 or version.returncode >= 0xC0000000:
+if version.returncode < 0 or version.returncode >= (0xC0000000 if windows else 126):
     sys.exit("the built program does not start")
-again = subprocess.run([str(copy / "Thermic64.exe"), "--prepare", "--data", str(data)],
+again = subprocess.run([*launcher, "--prepare", "--data", str(data)],
                        capture_output=True, text=True)
 print(again.stdout)
 assert again.returncode == 0 and "Already built" in again.stdout
