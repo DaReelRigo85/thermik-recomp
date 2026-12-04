@@ -179,6 +179,14 @@ def build(core, data, rom, info, accepted, ms_accepted):
         for path, cached in modules.items():
             remove_tree(src / path)
             shutil.copytree(cached, src / path)
+        # RT64 preprocesses its shaders with a plain "clang". The release has clang-cl only,
+        # which is the same compiler and behaves like clang with --driver-mode=gcc.
+        rt64 = src / "lib" / "RT64" / "CMakeLists.txt"
+        text = rt64.read_text(encoding="utf-8")
+        if "COMMAND clang -x c " not in text:
+            raise RuntimeError("RT64 changed its shader preprocessing; this release does not fit it.")
+        rt64.write_text(text.replace("COMMAND clang -x c ", "COMMAND ${CMAKE_C_COMPILER} --driver-mode=gcc -x c "),
+                        encoding="utf-8")
         recompilers = src / "lib" / "N64ModernRuntime" / "N64Recomp" / "build-linux"
         recompilers.mkdir(parents=True, exist_ok=True)
         for f in [*(tools / "recompiler").iterdir(), *(tools / "redist").iterdir()]:
