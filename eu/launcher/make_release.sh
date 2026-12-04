@@ -122,7 +122,7 @@ Icon=PW64EU
 Categories=Game;
 Terminal=false
 DESKTOP
-    cp "$REPO/assets/icons/Logo.svg" "$APPDIR/PW64EU.svg"
+    cp "$EU_DIR/launcher/PW64EU.png" "$APPDIR/PW64EU.png"
     ARCH=x86_64 "$TOOL" --appimage-extract-and-run "$APPDIR" "$OUT/$NAME.AppImage"
     rm -rf "${APPDIR:?}"
 fi
