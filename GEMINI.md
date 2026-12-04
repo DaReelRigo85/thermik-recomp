@@ -90,6 +90,11 @@ EU-ROM, gebaut wird auf seinem Rechner. Linux/Steam Deck zuerst, Windows später
 - `.github/workflows/eu-nightly.yml` baut `eu-installer` (AppImage, tar.gz,
   SHA256SUMS).
 - Jeder Build hat einen eigenen Tag, weil RecompLauncher Updates am Tag erkennt.
+- Dateinamen enthalten nur Datum bzw. Version, nie den Commit: Von Hand
+  hinzugefügte AppImages erkennt RecompLauncher sonst als neues Spiel.
+- Offen (aus dem Quellcode gelesen, nicht getestet): Ein von Hand ersetztes
+  AppImage (Tag "own") löst im Launcher vermutlich keinen Neubau aus, und
+  `PW64EU --play` prüft die build_id nicht.
   - Nightly: `nightly-<Datum>-<Commit>`, Pre-Release, die letzten 5 bleiben.
     1x pro Nacht (02:23 UTC), nur wenn sich seit dem letzten Release mehr als
     `*.md` und `.github/` geändert hat. Kein Push-Trigger (Nutzerwunsch).
