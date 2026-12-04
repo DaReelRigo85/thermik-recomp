@@ -19,6 +19,8 @@ docker run -d --name pw64-relay --restart unless-stopped -p 46464:46464/udp pw64
 
 ## Im Spiel konfigurieren
 
+Standard-Relay im Client: `dismissed-carey.tun.ply.gg:35476` (UDP). Ein eigener Server kann wie folgt eingestellt werden; ein bereits gespeicherter Wert im Tab `Online` muss ggf. von Hand geändert werden.
+
 1. Im Spiel **Einstellungen (`Esc` / Launcher) → Tab `Online`** öffnen.
 2. **Relay Server** auf `<deine-domain-oder-ip>:46464` setzen (oder per Umgebungsvariable `PW64_ONLINE_RELAY=host:46464`).
 3. Im Titelbildschirm **Online** wählen:

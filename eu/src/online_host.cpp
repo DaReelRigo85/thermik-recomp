@@ -188,7 +188,7 @@ public:
         if (env_relay != nullptr && env_relay[0] != '\0') {
             relay_addr_str_ = env_relay;
         } else {
-            relay_addr_str_ = "127.0.0.1:46464";
+            relay_addr_str_ = "dismissed-carey.tun.ply.gg:35476";
         }
     }
 
