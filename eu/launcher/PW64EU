@@ -366,6 +366,7 @@ def play(data, relay, relay_file, rest):
     exe, rom = build / EXE, build / "pw64.eu.z64"
     if not (exe.is_file() and rom.is_file() and (build / "stamp.json").is_file()):
         raise Fail("The game is not built yet. Run the setup first.")
+    warn_if_outdated(data)
     env = dict(os.environ, XDG_DATA_HOME=str(data))  # settings and saves stay in data
     if relay:
         if not valid_relay(relay):
@@ -388,6 +389,29 @@ def up_to_date(data):
     except (OSError, ValueError):
         return False
     return stamp.get("build_id") == source_info()["build_id"]
+
+
+def warn_if_outdated(data):
+    """A replaced AppImage does not always make a launcher run the setup again,
+    so --play says it. The old build still starts."""
+    try:
+        if up_to_date(data):
+            return
+    except (Fail, OSError, ValueError, subprocess.CalledProcessError):
+        return  # the hint must never keep the game from starting
+    title = "Pilotwings 64: old build"
+    text = ("This game was built by another version of this program.\n"
+            "Run the setup again (Easy Setup in RecompLauncher) to update it.\n\n"
+            "The old build starts when you close this message.")
+    print(f"{title}. {text}", flush=True)
+    for cmd in (["kdialog", "--title", title, "--sorry", text],
+                ["zenity", "--warning", "--title", title, "--width=420", "--text", text]):
+        if shutil.which(cmd[0]):
+            try:  # never hang where nobody can see or close the window
+                subprocess.run(cmd, capture_output=True, timeout=60)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+            return
 
 
 def dialog(kind, text):
