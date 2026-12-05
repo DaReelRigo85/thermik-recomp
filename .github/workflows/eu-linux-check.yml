@@ -1,19 +1,26 @@
-# Temporary: setup run of the Linux release with a stand-in ROM.
-name: EU Linux check
+# Temporary: Microsoft SDK step of the Windows setup.
+name: EU Windows SDK probe
 on:
   push:
     branches: [ci/linux-check]
 permissions:
   contents: read
 jobs:
-  linux:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90
+  probe:
+    runs-on: windows-2022
+    timeout-minutes: 30
     steps:
+      - run: git config --global core.autocrlf false
       - uses: actions/checkout@v7
-      - run: git submodule update --init --recursive --depth 1 -- lib/N64ModernRuntime lib/RT64 lib/Pilotwings64Decomp
-      - run: sudo apt-get update && sudo apt-get install -y debootstrap xz-utils wget file bubblewrap libsdl2-2.0-0 libgtk-3-0 libfreetype6 libvulkan1
-      - run: NO_APPIMAGE=1 bash eu/launcher/make_release.sh test
-      - run: |
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
-          python3 eu/tools/ci/dummy_rom_test.py eu/dist/release/thermic64-recomp-test-linux-x86_64 "$RUNNER_TEMP/dummy"
+      - shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          $tmp = $env:RUNNER_TEMP
+          gh release download -R Jake-Shadle/xwin -p "xwin-*-x86_64-pc-windows-msvc.tar.gz" -D "$tmp\dl"
+          New-Item -ItemType Directory "$tmp\tools\xwin" | Out-Null
+          tar -xzf (Get-Item "$tmp\dl\xwin-*.tar.gz").FullName -C "$tmp\dl"
+          Copy-Item (Get-ChildItem -Recurse "$tmp\dl" -Filter xwin.exe | Select-Object -First 1).FullName "$tmp\tools\xwin\xwin.exe"
+          python eu/tools/ci/sdk_probe.py "$tmp\probe" "$tmp\tools"
