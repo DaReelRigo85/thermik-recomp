@@ -56,6 +56,9 @@ desktop.ini
 # Window captures from tools/capture_window.ps1 and tools/capture_frames.py.
 /shots/
 
+# Report of eu/tools/freeplay_probe.py: holds values read from the ROM.
+freeplay_probe*.txt
+
 # Runtime output when the game is started from the repository root.
 /mods/
 /mod_config/

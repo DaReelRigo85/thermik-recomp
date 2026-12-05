@@ -218,6 +218,25 @@ Downloads, Patches, ROM-Schritte, Kompilieren, Linken, `--version`, zweiter Lauf
 **Offen:** Build mit echter ROM, Spieltest, RecompLauncher unter Windows.
 Logs beim Spieler: `build.log` im Datenordner, `build\thermic64.log`.
 
+## Freies Spiel (Branch `eu-freeplay`, seit 05.12.2026)
+
+Wunsch des Projektinhabers: eigener Titelmenüpunkt „Freies Spiel“ (Insel
+erkunden, allein oder zu zweit, jeder mit eigenem Fahrzeug), Raketen für alle
+Fahrzeuge außer Cannonball, abschaltbares Duell auf Zielpunktzahl oder Zeit mit
+Gewinner. Pakete: 0 Vorprüfung, 1 Erkunden allein, 2 zu zweit, 3 Raketen,
+4 Duell, 5 Duell online, 6 Extras. Nach jedem Paket testet der Inhaber.
+
+Paket 0:
+
+- `eu/tools/freeplay_probe.py <EU-ROM>` listet Startplätze je Insel/Fahrzeug und
+  die Level mit der Raketentextur `0x147`. Bericht (`freeplay_probe.txt`) nicht
+  committen. Nur mit künstlicher Test-ROM geprüft, nicht mit echter.
+- Aus dem Code gelesen: höchstens 4 Effektspuren gleichzeitig (`D_8028AC40[4]`),
+  also 2 Raketen je Spieler. Gyrocopter-Raketen werden in `func_802F7224` im
+  Bewegungsschritt je Spieler berechnet, Daten liegen in den Fahrzeugdaten.
+- Offen beim Inhaber: Bericht erzeugen; aktuellen Nightly mit echter ROM bauen;
+  Gyrocopter-Raketen im Splitscreen ausprobieren.
+
 ## Als Nächstes
 
 0. Vor dem Öffentlichmachen: Ältere Stände (Releases `v0.1.0` und
