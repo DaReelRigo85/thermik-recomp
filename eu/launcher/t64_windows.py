@@ -81,38 +81,64 @@ def short_path(folder):
 
 
 # ---------------------------------------------------------- Microsoft SDK ----
+SDK_DIR = "msvc-sdk"
+
+
+def sdk_ready(cache):
+    return (cache / SDK_DIR / ".complete").is_file()
+
+
 def windows_sdk(core, tools, cache, accepted):
-    sdk = cache / "winsdk"
-    if (sdk / ".complete").is_file():
+    sdk = cache / SDK_DIR
+    if sdk_ready(cache):
         return sdk
     if not accepted:
-        raise core.Fail("The Microsoft C runtime and Windows SDK must be downloaded. Accept "
-                        f"their license ({MS_LICENSE_URL}) with --accept-ms-license.")
+        raise core.Fail("The setup needs the Microsoft C runtime and Windows SDK. Start Thermic64 "
+                        f"again and answer Yes to their license ({MS_LICENSE_URL}), or pass "
+                        "--accept-ms-license.")
     core.progress(0.03, "Downloading the Microsoft SDK (several hundred MB)")
     shutil.rmtree(sdk, ignore_errors=True)
+    shutil.rmtree(cache / "winsdk", ignore_errors=True)  # layout of earlier releases
     download = cache / "winsdk-download"
     cmd = [str(tools / "xwin" / "xwin.exe"), "--accept-license", "--cache-dir", str(download),
-           "--include-atl", "splat", "--output", str(sdk)]
-    if subprocess.run(cmd).returncode:
-        raise core.Fail("Downloading the Microsoft SDK failed. Check the internet connection "
-                        "and the free disk space.")
+           "--include-atl", "splat",
+           # Windows lets only administrators and developer mode create symbolic links,
+           # and xwin's default layout cannot do without them.
+           "--use-winsysroot-style", "--disable-symlinks", "--output", str(sdk)]
+    code = subprocess.run(cmd).returncode
+    if code:
+        raise core.Fail(f"Setting up the Microsoft SDK failed (xwin, code {code}). The console "
+                        "window shows the reason; common ones are no internet connection and too "
+                        "little free disk space.")
     shutil.rmtree(download, ignore_errors=True)
     (sdk / ".complete").touch()
     return sdk
 
 
 def sdk_variables(sdk):
+    def incomplete(where):
+        return RuntimeError(f"Incomplete Microsoft SDK: nothing in {where}. "
+                            f"Delete {sdk} and run the setup again.")
+
+    def version(base):
+        found = sorted(p for p in base.glob("*") if p.is_dir())
+        if not found:
+            raise incomplete(base)
+        return found[-1].name
+
     def lib(base):
         for arch in ("x86_64", "x64"):
             if (base / arch).is_dir():
                 return base / arch
-        raise RuntimeError(f"Incomplete Microsoft SDK: no libraries in {base}. "
-                           f"Delete {sdk} and run the setup again.")
+        raise incomplete(base)
 
-    include = [sdk / "crt" / "include"]
-    include += [sdk / "sdk" / "include" / n for n in ("ucrt", "um", "shared", "winrt")]
-    libs = [lib(sdk / "crt" / "lib"), lib(sdk / "sdk" / "lib" / "um"),
-            lib(sdk / "sdk" / "lib" / "ucrt")]
+    msvc = sdk / "VC" / "Tools" / "MSVC"
+    crt = msvc / version(msvc)
+    kits = sdk / "Windows Kits" / "10"
+    release = version(kits / "Include")
+    include = [crt / "include"]
+    include += [kits / "Include" / release / n for n in ("ucrt", "um", "shared", "winrt")]
+    libs = [lib(crt / "lib"), lib(kits / "Lib" / release / "um"), lib(kits / "Lib" / release / "ucrt")]
     return {"INCLUDE": os.pathsep.join(map(str, include)),
             "LIB": os.pathsep.join(map(str, libs))}
 
@@ -193,7 +219,7 @@ def build(core, data, rom, info, accepted, ms_accepted):
             shutil.copy2(f, recompilers / f.name)
 
         env = tool_env(tools)
-        env.update(sdk_variables(short / "cache" / "winsdk"))
+        env.update(sdk_variables(short / "cache" / SDK_DIR))
         # The shell scripts need the Unix tools that come with Git.
         shell_env = tool_env(tools, [tools / "git" / "usr" / "bin"])
         bash = tools / "git" / "bin" / "bash.exe"

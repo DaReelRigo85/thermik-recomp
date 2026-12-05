@@ -4,7 +4,8 @@
 
 Works on a copy whose checksum is replaced. The "ROM" is only zeros, so the game
 could never run; the test shows that every shipped tool runs, from a folder with
-spaces, up to a linked program.
+spaces, up to a linked program. On Windows it first gives up the right to create
+symbolic links: CI machines have it, players normally do not.
 """
 import hashlib, os, re, shutil, subprocess, sys
 from pathlib import Path
@@ -15,6 +16,45 @@ copy = work / "Recomp Library" / "Thermic64"
 data = work / "Recomp Library" / "data"
 shutil.copytree(release, copy, symlinks=True)
 windows = os.name == "nt"
+
+
+def drop_symlink_right():
+    """Turn developer mode off and remove the privilege from this process and its children."""
+    import ctypes, winreg
+    from ctypes import wintypes
+
+    with winreg.CreateKeyEx(winreg.HKEY_LOCAL_MACHINE,
+                            r"SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock", 0,
+                            winreg.KEY_SET_VALUE) as key:
+        winreg.SetValueEx(key, "AllowDevelopmentWithoutDevLicense", 0, winreg.REG_DWORD, 0)
+
+    class Luid(ctypes.Structure):
+        _fields_ = [("low", wintypes.DWORD), ("high", wintypes.LONG)]
+
+    class Privileges(ctypes.Structure):
+        _fields_ = [("count", wintypes.DWORD), ("luid", Luid), ("attributes", wintypes.DWORD)]
+
+    advapi32, kernel32 = ctypes.WinDLL("advapi32"), ctypes.WinDLL("kernel32")
+    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    advapi32.OpenProcessToken.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE)]
+    advapi32.AdjustTokenPrivileges.argtypes = [wintypes.HANDLE, wintypes.BOOL, ctypes.c_void_p,
+                                               wintypes.DWORD, ctypes.c_void_p, ctypes.c_void_p]
+    token = wintypes.HANDLE()
+    assert advapi32.OpenProcessToken(kernel32.GetCurrentProcess(), 0x20 | 0x8, ctypes.byref(token))
+    change = Privileges(1, Luid(), 0x4)  # SE_PRIVILEGE_REMOVED
+    assert advapi32.LookupPrivilegeValueW(None, "SeCreateSymbolicLinkPrivilege", ctypes.byref(change.luid))
+    assert advapi32.AdjustTokenPrivileges(token, False, ctypes.byref(change), 0, None, None)
+    try:
+        os.symlink(".", work / "symlink probe", target_is_directory=True)
+    except OSError as error:
+        assert error.winerror == 1314, error
+        print("symbolic links are not allowed, as for a normal user")
+    else:
+        sys.exit("this test can still create symbolic links")
+
+
+if windows:
+    drop_symlink_right()
 launcher = [str(copy / "Thermic64.exe")] if windows else [sys.executable, str(copy / "Thermic64")]
 
 rom = bytearray(8 * 1024 * 1024)

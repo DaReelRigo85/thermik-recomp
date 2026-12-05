@@ -541,7 +541,7 @@ def main(argv):
             raise Fail("First start: Thermic64 --prepare --game=<rom> --accept-downloads")
         accepted = accepted or bool(dialog("yesno", "Download RecompFrontend (no published "
                                            "licence) and other build parts?"))
-        if WINDOWS and not (data / "cache" / "winsdk" / ".complete").is_file():
+        if WINDOWS and not t64_windows.sdk_ready(data / "cache"):
             ms_accepted = ms_accepted or bool(dialog("yesno",
                 "Download the Microsoft C runtime and Windows SDK? Yes accepts the license at "
                 + t64_windows.MS_LICENSE_URL))
