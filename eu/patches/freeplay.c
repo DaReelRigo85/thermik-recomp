@@ -1,5 +1,4 @@
-// Free play (see freeplay.h). Single player: hang glider, rocket belt and
-// gyrocopter.
+// Free play (see freeplay.h). Single player, every vehicle but the cannonball.
 
 #include "freeplay.h"
 #include "splitscreen.h"
@@ -12,6 +11,7 @@
 #include <uv_graphics.h>
 #include <uv_math.h>
 
+#include "app/birdman.h"
 #include "app/bonus.h"
 #include "app/camera.h"
 #include "app/demo.h"
@@ -19,11 +19,13 @@
 #include "app/gyrocopter.h"
 #include "app/hang_glider.h"
 #include "app/hud.h"
+#include "app/jumble_hopper.h"
 #include "app/level.h"
 #include "app/menu.h"
 #include "app/menu_utils.h"
 #include "app/proxanim.h"
 #include "app/rocket_belt.h"
+#include "app/skydiving.h"
 #include "app/snd.h"
 #include "app/task.h"
 #include "app/wind_objects.h"
@@ -39,6 +41,9 @@ extern Camera D_80362E88[1];
 extern HangGliderData* D_803676F0;
 extern GyrocopterData* D_803676F4;
 extern RocketBeltData* D_803676F8;
+extern SkyDivingData* D_80367700;
+extern BirdmanData* D_80367704;
+extern JumbleHopperData* D_80367708;
 extern f32 D_8034F850;
 extern f32 D_8034F854;
 extern ControllerInfo gControllerInfo[UV_MAX_CONTROLLERS];
@@ -71,7 +76,7 @@ void func_803273C8(RocketBeltData* arg0, u8 arg1);
 #define FREE_BELT_HIT_SPEED 5.0f
 
 #define FREE_ISLANDS 4
-#define FREE_VEHICLES 3
+#define FREE_VEHICLES 6
 #define FREE_PILOTS 6
 #define FREE_ROWS 4
 
@@ -94,7 +99,13 @@ static f32 sHitTime = -1.0f;
 static const u16 sIslandMaps[FREE_ISLANDS] = {
     MAP_HOLIDAY_ISLAND, MAP_CRESCENT_ISLAND, MAP_LITTLE_STATES, MAP_EVER_FROST_ISLAND,
 };
-static const u8 sVehicles[FREE_VEHICLES] = { VEHICLE_HANG_GLIDER, VEHICLE_ROCKET_BELT, VEHICLE_GYROCOPTER };
+static const u8 sVehicles[FREE_VEHICLES] = {
+    VEHICLE_HANG_GLIDER, VEHICLE_ROCKET_BELT, VEHICLE_GYROCOPTER,
+    VEHICLE_SKY_DIVING,  VEHICLE_JUMBLE_HOPPER, VEHICLE_BIRDMAN,
+};
+// Whose flight test gives the start; another vehicle where the chosen one has
+// no test on the island.
+static u8 sTaskVehicle = VEHICLE_HANG_GLIDER;
 static const u16 sPilots[FREE_PILOTS] = { PILOT_LARK, PILOT_KIWI, PILOT_GOOSE, PILOT_IBIS, PILOT_HAWK, PILOT_ROBIN };
 
 static const char* freeText(const char* en, const char* de, const char* fr) {
@@ -118,6 +129,9 @@ static const char* freeVehicleName(u8 veh) {
     switch (veh) {
     case VEHICLE_HANG_GLIDER: return "Hang Glider";
     case VEHICLE_ROCKET_BELT: return "Rocket Belt";
+    case VEHICLE_SKY_DIVING:  return "Sky Diving";
+    case VEHICLE_JUMBLE_HOPPER: return "Jumble Hopper";
+    case VEHICLE_BIRDMAN:     return "Birdman";
     default:                  return "Gyrocopter";
     }
 }
@@ -171,8 +185,19 @@ static s32 freeStartFlight(void) {
     u8 test;
 
     D_80362690->unk9C = 0;
+    sTaskVehicle = veh;
     if (!freeFindTask(sIslandMaps[sSelIsland], veh, &cls, &test)) {
-        return FALSE;
+        // No sky diving on Little States, no jumble hopper on Ever-Frost.
+        if (veh == VEHICLE_SKY_DIVING) {
+            sTaskVehicle = VEHICLE_HANG_GLIDER;
+        } else if (veh == VEHICLE_JUMBLE_HOPPER) {
+            sTaskVehicle = VEHICLE_ROCKET_BELT; // starts standing on the ground
+        } else {
+            return FALSE;
+        }
+        if (!freeFindTask(sIslandMaps[sSelIsland], sTaskVehicle, &cls, &test)) {
+            return FALSE;
+        }
     }
     D_80362690->unkA2 = 0;
     D_80362690->unkA4 = FALSE;
@@ -324,9 +349,23 @@ s32 freeplayRunSelectScreen(void) {
 // The task stays for its start pad, landing pads, wind, thermals and weather.
 // Rings, balls, targets and the like are loaded as empty lists, which also
 // resets what an earlier flight test left behind.
-void freeplayAfterTaskInit(void) {
-    TaskObjects* task = (TaskObjects*)((u8*)taskGet_80345C80() - __builtin_offsetof(TaskObjects, comm.unk48));
+void freeplayInitTask(Unk80362690* arg0, Unk80362690_Unk0* slot) {
+    TaskObjects* task;
 
+    taskInitTest(slot->cls, sTaskVehicle, slot->test, &arg0->map, &arg0->terraId, &arg0->envId);
+
+    // A hang glider start lies far from its landing pad: jump out above the pad.
+    if (slot->veh == VEHICLE_SKY_DIVING && sTaskVehicle != VEHICLE_SKY_DIVING) {
+        TaskTPAD* tpad;
+        TaskLPAD* lpad;
+
+        if (taskGetTPAD(&tpad) > 0 && taskGetLPAD(&lpad) > 0) {
+            tpad[0].pos.x = lpad[0].pos.x;
+            tpad[0].pos.y = lpad[0].pos.y;
+        }
+    }
+
+    task = (TaskObjects*)((u8*)taskGet_80345C80() - __builtin_offsetof(TaskObjects, comm.unk48));
     task->comm.countRNGS = 0;
     task->comm.countBALS = 0;
     task->comm.countTARG = 0;
@@ -369,6 +408,7 @@ static s32 freeMovementFrame(Unk80362690* arg0, Unk80362690_Unk0* slot) {
     u8 status = 1;
     s32 hit = FALSE;
     f32 speed;
+    u8 wet;
 
     switch (slot->veh) {
     case VEHICLE_HANG_GLIDER:
@@ -425,6 +465,43 @@ static s32 freeMovementFrame(Unk80362690* arg0, Unk80362690_Unk0* slot) {
             hudWarningText(-1, 0.0f, 0.0f);
         }
         break;
+    case VEHICLE_SKY_DIVING:
+        D_80367700 = (SkyDivingData*)slot->vehicleData;
+        // No formation to join: straight to the free fall above the island.
+        if (D_80367700->unk264 == 1.0f) {
+            skydivingBelow(D_80367700);
+        }
+        skydivingMovementFrame(D_80367700, arg0->state);
+        switch (D_80367700->unk70) {
+        case 2: status = 5; break;
+        case 3: status = 4; break;
+        default: status = 1; break;
+        }
+        func_802EDAF0(slot, &D_80367700->unk10, D_80367700->unk10.m[3][2], D_80367700->unk16C, D_80367700->unk2C4, 1.0f,
+                      0.0f, D_80367700->unk4, 0, D_80367700->unkB8, status);
+        break;
+    case VEHICLE_JUMBLE_HOPPER:
+        D_80367708 = (JumbleHopperData*)slot->vehicleData;
+        wet = D_80367708->unk4F;
+        jumbleHopperMovementFrame(D_80367708, arg0->state);
+        status = (D_80367708->unk4C == 0xA) ? 5 : 1;
+        func_802EDAF0(slot, &D_80367708->unk74, D_80367708->unk74.m[3][2], D_80367708->unk180, 0.0f, 1.0f, 0.0f,
+                      D_80367708->unk4, 0, D_80367708->unk4F, status);
+        // A jump into the water.
+        hit = (wet == 0) && (D_80367708->unk4F != 0);
+        break;
+    case VEHICLE_BIRDMAN:
+        D_80367704 = (BirdmanData*)slot->vehicleData;
+        birdMovementFrame(D_80367704, arg0->state);
+        switch (D_80367704->unk104) {
+        case 1: status = 3; break;
+        case 2: status = 4; break;
+        case 3: status = 5; break;
+        default: status = 1; break;
+        }
+        func_802EDAF0(slot, &D_80367704->unk10, D_80367704->unk10.m[3][2], D_80367704->unk224, 0.0f, 1.0f, 0.0f,
+                      D_80367704->unk4, 0, D_80367704->unk15C, status);
+        break;
     }
     // The same for the other vehicles.
     if (hit) {
@@ -479,6 +556,9 @@ static void freeBeginEnd(Unk80362690_Unk0* slot) {
         case VEHICLE_ROCKET_BELT:
             func_80325E1C((RocketBeltData*)slot->vehicleData);
             break;
+        case VEHICLE_BIRDMAN:
+            bird_802CD0F8((BirdmanData*)slot->vehicleData);
+            break;
         }
     }
     hudText_8031D8E0(-1, 0.0f, 0.0f);
@@ -498,6 +578,12 @@ static void freeEndFrame(Unk80362690_Unk0* slot) {
         break;
     case VEHICLE_ROCKET_BELT:
         func_803273C8((RocketBeltData*)slot->vehicleData, sEndLanded);
+        break;
+    case VEHICLE_SKY_DIVING:
+        skydivingMovementFrame((SkyDivingData*)slot->vehicleData, GAME_STATE_RESULTS);
+        break;
+    case VEHICLE_BIRDMAN:
+        bird_802CEB68((BirdmanData*)slot->vehicleData, sEndLanded);
         break;
     }
     sEndTime += D_8034F854;

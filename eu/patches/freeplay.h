@@ -27,7 +27,7 @@ s32 freeplayTakeReopen(void);
 s32 freeplayRunSelectScreen(void);
 
 /* Hooks of gameUpdateStateTestSetup: after taskInitTest and after taskLoad. */
-void freeplayAfterTaskInit(void);
+void freeplayInitTask(Unk80362690* arg0, Unk80362690_Unk0* slot);
 void freeplayAfterTaskLoad(Unk80362690* arg0);
 
 /* One frame of GAME_STATE_TEST_UPDATE in free play. Returns the next state. */

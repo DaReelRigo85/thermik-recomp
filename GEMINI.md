@@ -252,8 +252,24 @@ Paket 1 (erster Stand, **nur Patches übersetzt und gebunden, nicht gespielt**):
   `func_802EDAF0` (sonst Flugende nach 30 s Stehen). Nach Landung, Absturz oder
   Wasser 3,5 s Ergebnisanimation, dann Neustart. Eigenes Pausemenü (Weiter,
   Karte, Neustart, Auswahl, Beenden). Kein `saveFileWrite`.
-- Zum Testen auf `nightly` (05.12.2026), noch ungespielt: **nicht nach `main`**,
-  bevor der Inhaber den Test bestätigt hat.
+- Erster Test des Inhabers (05.12.2026, Nightly `92d8afb`): läuft auf den ersten
+  Blick. Beanstandet: Stoß mit dem Raketenrucksack gegen eine Felswand gibt nur
+  Punktabzug und keinen Neustart.
+
+Absturz-Einstellung und Paket 1b (**übersetzt und gebunden, nicht gespielt**):
+
+- Auswahlzeile „Bei Absturz“: Neustart (Standard) oder Weiterfliegen, gilt bis
+  zum Beenden des Spiels. Als Absturz zählen die Stöße, die in einer Prüfung
+  Punkte kosten (`unk8D`, `unkC1`, `unk91`, Wasser beim Jumble Hopper `unk4F`);
+  Neustart nach 1,5 s, nicht in den ersten 2 s. Raketenrucksack erst ab Tempo 5
+  vor dem Stoß, weil schon sanftes Aufsetzen neben dem Landeplatz zählt. Der
+  Punktabzug-Hinweis wird ausgeblendet, der Ton bleibt.
+- Jetzt auch Fallschirm, Jumble Hopper, Birdman. Fallschirm ohne Formation
+  (`skydivingBelow` im ersten Bild, direkt über der Insel).
+- Ohne eigene Aufgabe: Fallschirm/Little States nutzt eine Drachen-Aufgabe
+  (Absprung über deren Landeplatz), Jumble Hopper/Ever-Frost eine
+  Raketenrucksack-Aufgabe. Werte kommen zur Laufzeit aus der ROM.
+- Auf `nightly` zum Testen: **nicht nach `main`**, bevor der Inhaber bestätigt.
 
 ## Als Nächstes
 

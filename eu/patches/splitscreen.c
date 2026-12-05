@@ -671,9 +671,10 @@ RECOMP_PATCH s32 gameUpdateStateTestSetup(Unk80362690* arg0) {
     hudWarningText(-1, 0.0f, 0.0f);
     hud_8031DAA8(0, 0.0f);
     proxAnimDispatchInit();
-    taskInitTest(temp_s0->cls, temp_s0->veh, temp_s0->test, &arg0->map, &arg0->terraId, &arg0->envId);
     if (gFreePlayActive) {
-        freeplayAfterTaskInit();
+        freeplayInitTask(arg0, temp_s0);
+    } else {
+        taskInitTest(temp_s0->cls, temp_s0->veh, temp_s0->test, &arg0->map, &arg0->terraId, &arg0->envId);
     }
 
     onlineRole = pw64_online_mode();
