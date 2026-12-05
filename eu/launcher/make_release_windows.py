@@ -1,12 +1,13 @@
 """Assemble the Windows release of the EU launcher variant (a zip).
 
     python eu\\launcher\\make_release_windows.py <version> --binutils <dir>
-        --git <PortableGit dir> --xwin <xwin.exe> --zig <Zig dir> --ninja <ninja.exe>
+        --xwin <xwin.exe> --zig <Zig dir> --ninja <ninja.exe>
 
 Runs on Windows with LLVM, CMake, Ninja and the Visual Studio C++ tools (the
 GitHub windows runner has all of them). The zip holds the program, the sources
-(without RecompFrontend) and the build tools, both packed with xz except for
-Python. What the Windows build never reads is left out (see UNNEEDED_*). No ROM,
+(without RecompFrontend, with this port's patches applied) and the build tools,
+both packed with xz except for Python. Zig is the only compiler. Git is needed to
+assemble the release but not shipped. What the Windows build never reads is left out (see UNNEEDED_*). No ROM,
 no game code, no Windows SDK. Output in eu/dist/release/.
 """
 import argparse, hashlib, json, os, shutil, subprocess, sys, tarfile, urllib.request, zipfile
@@ -41,49 +42,10 @@ lib/RT64/src/contrib/zstd/tests
 lib/N64ModernRuntime/thirdparty/xxHash/tests
 lib/Pilotwings64Decomp/tools
 """.split()
-# Parts of the tools that the setup never runs: git's sign-in helper, large file
-# support, editors, Perl, GnuPG, SSH and Tcl/Tk; Zig's C and C++ libraries (it only
-# compiles free-standing MIPS code); CTest, CPack and pip.
+# Parts of the tools that the setup never runs: Zig's C and C++ libraries (it
+# compiles against the Microsoft ones and free-standing MIPS code), CTest, CPack,
+# pip and GitPython (there is no git in the release).
 UNNEEDED_TOOLS = """
-git/usr/share
-git/usr/lib/perl5
-git/usr/lib/gnupg
-git/usr/lib/ssh
-git/usr/bin/*perl*
-git/usr/bin/vim*.exe
-git/usr/bin/ex.exe
-git/usr/bin/view.exe
-git/usr/bin/rview.exe
-git/usr/bin/rvim.exe
-git/usr/bin/gpg*.exe
-git/usr/bin/ssh*.exe
-git/usr/bin/scp.exe
-git/usr/bin/sftp.exe
-git/usr/bin/dirmngr*.exe
-git/etc/ssh
-git/ucrt64/bin/git-credential-manager*
-git/ucrt64/bin/git-lfs.exe
-git/ucrt64/bin/libSkiaSharp.dll
-git/ucrt64/bin/libHarfBuzzSharp.dll
-git/ucrt64/bin/av_libglesv2.dll
-git/ucrt64/bin/msalruntime*.dll
-git/ucrt64/libexec/git-core/libSkiaSharp.dll
-git/ucrt64/libexec/git-core/libHarfBuzzSharp.dll
-git/ucrt64/libexec/git-core/av_libglesv2.dll
-git/ucrt64/libexec/git-core/msalruntime*.dll
-git/ucrt64/bin/tcl*
-git/ucrt64/bin/tk*.dll
-git/ucrt64/bin/wish*
-git/ucrt64/libexec/git-core/tcl*.dll
-git/ucrt64/libexec/git-core/tk*.dll
-git/ucrt64/lib/tcl*
-git/ucrt64/lib/tk*
-git/ucrt64/share/git-gui
-git/ucrt64/bin/pdftotext.exe
-git/ucrt64/bin/antiword.exe
-git/ucrt64/bin/odt2txt.exe
-git/ucrt64/bin/docx*
-git/ucrt64/bin/WhoUses.exe
 zig/lib/libc
 zig/lib/libcxx
 zig/lib/libcxxabi
@@ -97,6 +59,10 @@ cmake/share/emacs
 cmake/share/bash-completion
 python/Lib/site-packages/pip
 python/Lib/site-packages/pip-*
+python/Lib/site-packages/git
+python/Lib/site-packages/gitdb*
+python/Lib/site-packages/[Gg]it[Pp]ython-*
+python/Lib/site-packages/smmap*
 python/Lib/ensurepip
 python/Lib/pydoc_data
 python/Lib/venv
@@ -178,20 +144,25 @@ def python_with_splat(dest):
 
 
 def llvm(source, dest):
-    for name in ("clang-cl", "lld-link", "llvm-rc", "llvm-lib", "llvm-mt"):
+    """Only the resource compiler and the manifest tool; Zig has no manifest tool."""
+    for name in ("llvm-rc", "llvm-mt"):
         copy(source / "bin" / f"{name}.exe", dest / "bin" / f"{name}.exe")
     for dll in (source / "bin").glob("*.dll"):
         if dll.name.lower().startswith(("msvc", "vcruntime", "concrt", "libxml", "zlib", "zstd")):
             copy(dll, dest / "bin" / dll.name)
-    resources = next(p for p in (source / "lib" / "clang").iterdir() if p.is_dir())
-    shutil.copytree(resources / "include", dest / "lib" / "clang" / resources.name / "include")
-    builtins = resources / "lib" / "windows" / "clang_rt.builtins-x86_64.lib"
-    if builtins.is_file():
-        copy(builtins, dest / "lib" / "clang" / resources.name / "lib" / "windows" / builtins.name)
+
+
+def zig_compiler(dest):
+    """clang-cl, lld-link and llvm-lib that run Zig's copies of those tools."""
+    stub = WORK / "zig_stub.exe"
+    run("clang-cl", "/nologo", "/O2", "/MT", EU / "launcher" / "zig_stub.c",
+        f"/Fo{WORK / 'zig_stub.obj'}", f"/Fe{stub}")
+    for tool in ("clang-cl", "lld-link", "llvm-lib"):
+        copy(stub, dest / "bin" / f"{tool}.exe")
 
 
 def zig(source, dest):
-    """For the MIPS C patches: the Windows builds of LLVM have no MIPS target."""
+    """The compiler and linker, for the game and for the MIPS C patches."""
     copy(source / "zig.exe", dest / "zig.exe")
     shutil.copytree(source / "lib", dest / "lib")
     copy(source / "LICENSE", dest / "LICENSE")
@@ -230,10 +201,60 @@ def recompilers(dest):
         copy(next(build.rglob(name)), dest / name)
 
 
+def patch_sources(source, repos):
+    """Apply this port's library patches now; they need "git apply", which players do not get."""
+    for rel in repos:  # a repository of its own, or git would apply nothing inside this checkout
+        run("git", "init", "-q", cwd=source / rel)
+    run(sys.executable, source / "tools" / "patch_all.py")
+    for rel in repos:
+        t64_windows.remove_tree(source / rel / ".git")
+    for cache in list(source.rglob("__pycache__")):
+        t64_windows.remove_tree(cache)
+
+
+def source_archives(url, commit, path=""):
+    """What the setup downloads instead of cloning: a zip for the commit and for
+    each of its submodules, with a checksum of the files."""
+    base = url.rstrip("/").removesuffix(".git")
+    found = [{"path": path, "url": f"{base}/archive/{commit}.zip"}]
+    zipped = WORK / "module.zip"
+    if not t64_windows.download(found[0]["url"], zipped):
+        sys.exit(f"Download failed: {found[0]['url']}")
+    with zipfile.ZipFile(zipped) as archive:
+        files = dict(t64_windows.archive_files(archive))
+        if any((e.external_attr >> 16) & 0o170000 == 0o120000 for e in files.values()):
+            sys.exit(f"{base} holds symbolic links; the setup cannot unpack them.")
+        found[0]["sha256"] = t64_windows.content_digest(archive)
+        modules = archive.read(files[".gitmodules"]) if ".gitmodules" in files else None
+    zipped.unlink()
+    if modules is None:
+        return found
+    # The commits of the submodules are only in the tree.
+    repo = WORK / "module-tree"
+    t64_windows.remove_tree(repo)
+    run("git", "init", "-q", repo)
+    run("git", "-C", repo, "fetch", "-q", "--depth", "1", "--filter=blob:none", url, commit)
+    tree = subprocess.run(["git", "-C", str(repo), "ls-tree", "-r", "FETCH_HEAD"],
+                          check=True, capture_output=True, text=True).stdout
+    (repo / "modules").write_bytes(modules)
+    listed = subprocess.run(["git", "config", "-f", str(repo / "modules"), "--get-regexp",
+                             r"^submodule\..*\.(path|url)$"], check=True, capture_output=True,
+                            text=True).stdout
+    values = dict(line.split(" ", 1) for line in listed.splitlines())
+    urls = {values[k]: values[k[:-4] + "url"] for k in values if k.endswith(".path")}
+    commits = [(line.split("\t", 1)[1], line.split()[2]) for line in tree.splitlines()
+               if line.startswith("160000")]
+    for sub, pinned in commits:
+        if not urls[sub].startswith("https://"):
+            sys.exit(f"Submodule address not supported: {urls[sub]}")
+        found += source_archives(urls[sub], pinned, f"{path}/{sub}".strip("/"))
+    return found
+
+
 def check_tools(tools):
     """Every tool must start with only the release and Windows on PATH."""
     env = t64_windows.tool_env(tools)
-    for program in (r"python\python3.exe", r"git\cmd\git.exe", r"git\bin\bash.exe", r"llvm\bin\clang-cl.exe",
+    for program in (r"python\python3.exe", r"llvm\bin\clang-cl.exe",
                     r"llvm\bin\lld-link.exe", r"llvm\bin\llvm-rc.exe", r"llvm\bin\llvm-lib.exe",
                     r"llvm\bin\llvm-mt.exe", r"cmake\bin\cmake.exe", r"ninja\ninja.exe",
                     r"mips\bin\mips-linux-gnu-as.exe", r"xwin\xwin.exe", r"zig\zig.exe"):
@@ -245,7 +266,7 @@ def check_tools(tools):
         print(f"{program}: {result.returncode} {output.splitlines()[0] if output else ''}")
         if result.returncode or not output:
             sys.exit(f"{program} does not run from the release folder.")
-    run(tools / "python" / "python.exe", "-c", "import splat, ipl3checksum, mapfile_parser, git", env=env)
+    run(tools / "python" / "python.exe", "-c", "import splat, ipl3checksum, mapfile_parser", env=env)
     check_zig(tools / "zig")
 
 
@@ -253,7 +274,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("version")
     parser.add_argument("--binutils", type=Path, required=True)
-    parser.add_argument("--git", type=Path, required=True)
+    parser.add_argument("--git", help="unused; the workflow on main still passes it")
     parser.add_argument("--xwin", type=Path, required=True)
     parser.add_argument("--zig", type=Path, required=True)
     parser.add_argument("--ninja", type=Path, required=True,
@@ -271,15 +292,18 @@ def main():
     leave_out(folder / "source", UNNEEDED_SOURCE)
     info = json.loads((folder / "submodules.json").read_text(encoding="utf-8"))
     info["repos"] = [r for r in info["repos"] if (folder / "source" / r).is_dir()]
+    patch_sources(folder / "source", info["repos"])
+    for pin in info["fetch"].values():
+        pin["archives"] = source_archives(pin["url"], pin["commit"])
     (folder / "submodules.json").write_text(json.dumps(info, indent=2), encoding="utf-8")
     tools = folder / "tools"
     licenses = folder / "licenses"
     program_files = Path(os.environ["ProgramFiles"])
 
     python_with_splat(tools / "python")
-    shutil.copytree(args.git, tools / "git", ignore=shutil.ignore_patterns("doc", "man"))
     llvm(program_files / "LLVM", tools / "llvm")
     zig(args.zig, tools / "zig")
+    zig_compiler(tools / "llvm")
     cmake = program_files / "CMake"
     shutil.copytree(cmake / "bin", tools / "cmake" / "bin", ignore=shutil.ignore_patterns("cmake-gui.exe", "Qt*"))
     shutil.copytree(cmake / "share", tools / "cmake" / "share", ignore=shutil.ignore_patterns("doc", "man"))
@@ -291,9 +315,6 @@ def main():
     recompilers(tools / "recompiler")
 
     leave_out(tools, UNNEEDED_TOOLS)
-    for section in ("filter.lfs", "credential"):  # their programs are left out
-        run(tools / "git" / "cmd" / "git.exe", "config", "--file", tools / "git" / "etc" / "gitconfig",
-            "--remove-section", section)
     check_tools(tools)
 
     run("clang-cl", "/nologo", "/O2", "/MT", "/DUNICODE", "/D_UNICODE", EU / "launcher" / "win_stub.c",
@@ -304,7 +325,6 @@ def main():
     copy(REPO / "THIRD_PARTY_NOTICES.md", folder / "THIRD_PARTY_NOTICES.md")
     copy(EU / "launcher" / "WINDOWS-TOOLS.txt", licenses / "WINDOWS-TOOLS.txt")
     for text, source in (("Python.txt", tools / "python" / "LICENSE.txt"),
-                         ("Git.txt", tools / "git" / "LICENSE.txt"),
                          ("Zig.txt", tools / "zig" / "LICENSE"),
                          ("N64Recomp.txt", REPO / "lib" / "N64ModernRuntime" / "N64Recomp" / "LICENSE")):
         if source.is_file():
