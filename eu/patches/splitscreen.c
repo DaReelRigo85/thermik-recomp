@@ -4,6 +4,7 @@
 // every patched function runs the unmodified single-player path.
 
 #include "splitscreen.h"
+#include "freeplay.h"
 
 #include <uv_audio.h>
 #include <uv_chan.h>
@@ -671,6 +672,9 @@ RECOMP_PATCH s32 gameUpdateStateTestSetup(Unk80362690* arg0) {
     hud_8031DAA8(0, 0.0f);
     proxAnimDispatchInit();
     taskInitTest(temp_s0->cls, temp_s0->veh, temp_s0->test, &arg0->map, &arg0->terraId, &arg0->envId);
+    if (gFreePlayActive) {
+        freeplayAfterTaskInit();
+    }
 
     onlineRole = pw64_online_mode();
     wantSplit = ((onlineRole != ONLINE_ROLE_OFFLINE) || pw64_split_enabled()) &&
@@ -694,6 +698,9 @@ RECOMP_PATCH s32 gameUpdateStateTestSetup(Unk80362690* arg0) {
     uvEnvFunc(arg0->envId, 0, env_802E0CF0);
     arg0->unkA0 = 1;
     taskLoad();
+    if (gFreePlayActive) {
+        freeplayAfterTaskLoad(arg0);
+    }
     windObjLoad();
 
     if (wantSplit) {
@@ -980,7 +987,7 @@ RECOMP_PATCH void func_802ECE94(Unk80362690* arg0) {
         func_8033FCD0(0xFF);
     }
     if (temp_s0->vehicleData != NULL) {
-        if (!arg0->unkA4 && (arg0->unkA2 == 0)) {
+        if (!arg0->unkA4 && (arg0->unkA2 == 0) && !gFreePlayActive) {
             saveFileWrite(temp_s0->unk8A);
         }
         switch (temp_s0->veh) {
@@ -2181,6 +2188,9 @@ RECOMP_PATCH s32 gameUpdateStateTestUpdate(Unk80362690* arg0) {
         }
         return splitVehicleUpdate(arg0);
     }
+    if (gFreePlayActive) {
+        return freeplayUpdate(arg0);
+    }
 
     // ---- Original single-player path ----
     sp6C = &arg0->unkC[arg0->unk9C];
@@ -2489,7 +2499,9 @@ static s16 sTitleOnline_FR[] = {
     0x0FFE, -1
 };
 
-static s32 sEuTitleMenuIds[4] = { 0x1A3, 0x1A3, 0x1A3, 0x21 }; // GAMESTART, 2P, ONLINE, OPTION
+// GAMESTART, 2P, ONLINE, FREE PLAY, OPTION (the middle three get own labels)
+static s32 sEuTitleMenuIds[5] = { 0x1A3, 0x1A3, 0x1A3, 0x1A3, 0x21 };
+static s16 sTitleFreePlay[20];
 
 static s32 splitRunOnlineLobbyScreen(void);
 
@@ -2515,10 +2527,23 @@ static s16* selectEuTitleOnlineLabel(void) {
     return sTitleOnline_EN;
 }
 
+s32 splitUiLanguage(void) {
+    s16* label = selectEuTitle2PLabel();
+
+    if (label == sTitle2P_DE) {
+        return UI_LANG_DE;
+    }
+    if (label == sTitle2P_FR) {
+        return UI_LANG_FR;
+    }
+    return UI_LANG_EN;
+}
+
 RECOMP_PATCH void func_803427FC(void) {
     Mtx4F sp58;
     Camera* camera;
     s32 musicId;
+    s32 fromFreePlay = freeplayOnTitleLoad();
 
     D_80378CE0 = (TitleScreenState*)_uvMemAllocAlign8(sizeof(TitleScreenState));
     uvMemSet(D_80378CE0, 0, sizeof(TitleScreenState));
@@ -2582,11 +2607,19 @@ RECOMP_PATCH void func_803427FC(void) {
     uvDobjPosm(D_80378CE0->unk10, 0, &D_80378CE0->unkEC);
     uvDobjState(D_80378CE0->unk10, 2);
 
-    // 4-item main menu: Start / 2 Players / Online / Option
-    menuCreateItems(102, 34, 6, 1.0f, 1.0f, sEuTitleMenuIds, 4);
+    // 5-item main menu: Start / 2 Players / Online / Free Play / Option
+    menuCreateItems(102, 30, 6, 1.0f, 1.0f, sEuTitleMenuIds, 5);
     menuSetItem(1, selectEuTitle2PLabel());
     menuSetItem(2, selectEuTitleOnlineLabel());
-    if (pw64_online_mode() != ONLINE_ROLE_OFFLINE) {
+    {
+        s32 lang = splitUiLanguage();
+        splitEncodeBold((lang == UI_LANG_DE) ? "Freies Spiel" : (lang == UI_LANG_FR) ? "Vol libre" : "Free Play",
+                        sTitleFreePlay, 16);
+        menuSetItem(3, sTitleFreePlay);
+    }
+    if (fromFreePlay) {
+        menu_8030B69C(3);
+    } else if (pw64_online_mode() != ONLINE_ROLE_OFFLINE) {
         menu_8030B69C(2);
     } else if (pw64_split_enabled()) {
         menu_8030B69C(1);
@@ -2702,7 +2735,13 @@ RECOMP_PATCH s32 func_80343550(void) {
     if (D_80378CE0->unk28 >= 7) {
         func_8034411C();
     }
-    if (D_80378CE0->unk22C >= 16.65f && D_80378CE0->unk28 != 8) {
+    if (D_80378CE0->unk22C >= 16.65f && D_80378CE0->unk28 != 8 && freeplayTakeReopen()) {
+        // "Change" in the pause menu of free play leads straight back here.
+        if (freeplayRunSelectScreen()) {
+            gameState = GAME_STATE_TEST_SETUP;
+        }
+        D_80378CE4 = 0.0f;
+    } else if (D_80378CE0->unk22C >= 16.65f && D_80378CE0->unk28 != 8) {
         menuUtilSetSoundFlags(MENU_SOUND_CHANGE | MENU_SOUND_SELECT);
         temp_v0 = menuCheckInputs();
         if (temp_v0 == -3) {
@@ -2743,7 +2782,15 @@ RECOMP_PATCH s32 func_80343550(void) {
                 }
             }
             break;
-        case 3: // Options
+        case 3: // Free play
+            pw64_online_disconnect();
+            pw64_set_split_enabled(0);
+            if (freeplayRunSelectScreen()) {
+                gameState = GAME_STATE_TEST_SETUP;
+            }
+            D_80378CE4 = 0.0f;
+            break;
+        case 4: // Options
             gameState = GAME_STATE_OPTIONS;
             break;
         case -1:
@@ -2779,7 +2826,7 @@ RECOMP_PATCH void introSceneRunner(void) {
 
     screenDrawBoxSetup();
     screenDrawBox(25, 18, 290, 34, 0, 0, 0, sp30);
-    screenDrawBox(97, 48, 212, 130, 0, 0, 0, sp30);
+    screenDrawBox(97, 44, 230, 134, 0, 0, 0, sp30);
     func_802DFA18();
     if (D_80378CE0->unk22C >= 16.65f) {
         menuRender();
@@ -3856,7 +3903,7 @@ RECOMP_PATCH void hudDrawCannonball(HUDState* arg0) {
 // ---------------------------------------------------------------------------
 //  11. Phase 4: Shared 2P UI helpers, Separate 2P Pilot Select & 2P Results
 // ---------------------------------------------------------------------------
-static void splitDrawBoxFill(s32 x0, s32 y0, s32 x1, s32 y1, u8 r, u8 g, u8 b, u8 a) {
+void splitDrawBoxFill(s32 x0, s32 y0, s32 x1, s32 y1, u8 r, u8 g, u8 b, u8 a) {
     // Guaranteed CCW front-facing quad in Y-up 320x240 screen space
     uvVtxBeginPoly();
     uvVtx((s16)x0, (s16)y0, 0, 0, 0, r, g, b, a);
@@ -3866,14 +3913,14 @@ static void splitDrawBoxFill(s32 x0, s32 y0, s32 x1, s32 y1, u8 r, u8 g, u8 b, u
     uvVtxEndPoly();
 }
 
-static void splitDrawBoxBorder(s32 x0, s32 y0, s32 x1, s32 y1, s32 t, u8 r, u8 g, u8 b, u8 a) {
+void splitDrawBoxBorder(s32 x0, s32 y0, s32 x1, s32 y1, s32 t, u8 r, u8 g, u8 b, u8 a) {
     splitDrawBoxFill(x0, y0, x1, y0 + t, r, g, b, a);
     splitDrawBoxFill(x0, y1 - t, x1, y1, r, g, b, a);
     splitDrawBoxFill(x0, y0, x0 + t, y1, r, g, b, a);
     splitDrawBoxFill(x1 - t, y0, x1, y1, r, g, b, a);
 }
 
-static s32 splitEncodeBold(const char* src, s16* dst, s32 maxChars) {
+s32 splitEncodeBold(const char* src, s16* dst, s32 maxChars) {
     s32 n = 0;
     while (*src != '\0' && n < maxChars) {
         char c = *src++;
@@ -3898,7 +3945,7 @@ static s32 splitEncodeBold(const char* src, s16* dst, s32 maxChars) {
     return n;
 }
 
-static void splitPrintBoldCentered(s32 cx, s32 y, const char* ascii, u8 r, u8 g, u8 b, u8 a) {
+void splitPrintBoldCentered(s32 cx, s32 y, const char* ascii, u8 r, u8 g, u8 b, u8 a) {
     s16 buf[48];
     s32 w;
     splitEncodeBold(ascii, buf, 44);
@@ -3909,7 +3956,7 @@ static void splitPrintBoldCentered(s32 cx, s32 y, const char* ascii, u8 r, u8 g,
     uvFontPrintStr16(cx - (w / 2), y, buf, 44, 0xFFE);
 }
 
-static const char* splitPilotName(u16 pilot) {
+const char* splitPilotName(u16 pilot) {
     switch (pilot) {
     case PILOT_LARK:  return "LARK";
     case PILOT_GOOSE: return "GOOSE";

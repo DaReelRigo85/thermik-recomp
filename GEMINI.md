@@ -234,8 +234,26 @@ Paket 0:
 - Aus dem Code gelesen: höchstens 4 Effektspuren gleichzeitig (`D_8028AC40[4]`),
   also 2 Raketen je Spieler. Gyrocopter-Raketen werden in `func_802F7224` im
   Bewegungsschritt je Spieler berechnet, Daten liegen in den Fahrzeugdaten.
-- Offen beim Inhaber: Bericht erzeugen; aktuellen Nightly mit echter ROM bauen;
+- Prüfbericht mit echter EU-ROM erzeugt (05.12.2026): ohne eigenen Startplatz nur
+  Fallschirm/Little States und Jumble Hopper/Ever-Frost; Raketentextur in allen
+  Insel-Leveln samt Basis.
+- Offen beim Inhaber: aktuellen Nightly mit echter ROM bauen;
   Gyrocopter-Raketen im Splitscreen ausprobieren.
+
+Paket 1 (erster Stand, **nur Patches übersetzt und gebunden, nicht gespielt**):
+
+- `eu/patches/freeplay.c`/`.h`, Einhängepunkte in `splitscreen.c` (Titelmenü mit
+  5 Einträgen, `gameUpdateStateTestSetup`, `gameUpdateStateTestUpdate`,
+  `func_802ECE94`). Allein; Drachen, Raketenrucksack, Gyrocopter.
+- Je Insel/Fahrzeug wird zur Laufzeit die Aufgabe der niedrigsten Klasse mit
+  `TPAD` gesucht. Ihre Ziellisten werden geleert (`task->comm.count*`; Offsets an
+  der EU-ROM geprüft), danach `unkA0 = 0`, Bonussterne entfernt.
+- Kein Zeitlimit, Tank wird je Bild gefüllt, verstrichene Zeit geht als 0 an
+  `func_802EDAF0` (sonst Flugende nach 30 s Stehen). Nach Landung, Absturz oder
+  Wasser 3,5 s Ergebnisanimation, dann Neustart. Eigenes Pausemenü (Weiter,
+  Karte, Neustart, Auswahl, Beenden). Kein `saveFileWrite`.
+- Testbuild: Branch auschecken und wie gewohnt `build_linux_eu.sh <ROM>`; der
+  Branch löst kein Release aus.
 
 ## Als Nächstes
 
