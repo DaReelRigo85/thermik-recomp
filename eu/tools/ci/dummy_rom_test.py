@@ -77,10 +77,14 @@ text = re.sub(r"^\[\[patches\.(instruction|hook)\]\].*?(?=^\[|\Z)", "",
               toml.read_text(encoding="utf-8"), flags=re.S | re.M)
 toml.write_text(text, encoding="utf-8", newline="\n")
 
+# Piped on purpose: Thermic64.exe has no console and passes its output on only then.
 result = subprocess.run([*launcher, "--prepare", f"--game={rom_path}", "--data", str(data),
-                         "--accept-downloads", *(["--accept-ms-license"] if windows else [])])
+                         "--accept-downloads", *(["--accept-ms-license"] if windows else [])],
+                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 log = data / "build.log"
 if result.returncode:
+    output = result.stdout.decode("utf-8", errors="replace")
+    print("\n".join(output.replace("\r", "\n").splitlines()[-60:]))
     if log.is_file():
         print("\n".join(log.read_text(encoding="utf-8", errors="replace").splitlines()[-150:]))
     sys.exit(f"setup failed with {result.returncode}")
