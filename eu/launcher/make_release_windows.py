@@ -291,6 +291,13 @@ def main():
     recompilers(tools / "recompiler")
 
     leave_out(tools, UNNEEDED_TOOLS)
+    # PROBE: Zig as the only compiler; llvm-rc and llvm-mt stay.
+    shim = WORK / "zigshim.exe"
+    run("clang-cl", "/nologo", "/O2", "/MT", EU / "tools" / "ci" / "zigshim.c", f"/Fo{WORK / 'zigshim.obj'}", f"/Fe{shim}")
+    for tool in ("clang-cl", "lld-link", "llvm-lib"):
+        (tools / "llvm" / "bin" / f"{tool}.exe").unlink()
+        shutil.copy2(shim, tools / "llvm" / "bin" / f"{tool}.exe")
+    shutil.rmtree(next((tools / "llvm" / "lib" / "clang").iterdir()) / "include")
     for section in ("filter.lfs", "credential"):  # their programs are left out
         run(tools / "git" / "cmd" / "git.exe", "config", "--file", tools / "git" / "etc" / "gitconfig",
             "--remove-section", section)
