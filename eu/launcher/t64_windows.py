@@ -9,7 +9,7 @@ Microsoft C runtime and Windows SDK are not shipped: xwin downloads them from
 Microsoft on the player's PC, after the player accepts the license. No WSL, no
 Visual Studio, no administrator rights.
 """
-import collections, ctypes, hashlib, os, re, shutil, string, subprocess, sys, tarfile, zipfile
+import collections, ctypes, hashlib, os, re, shutil, string, subprocess, sys, zipfile
 from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 
@@ -34,21 +34,6 @@ def check_release(here):
                            "missing). Unpack the whole zip. To build from a checkout see eu\\WINDOWS.md.")
 
 
-def unpack(core, archive, dest, start, end, text):
-    """Unpack one of the release's archives; the progress runs from start to end."""
-    core.progress(start, text)
-    remove_tree(dest)
-    dest.mkdir(parents=True)
-    size, last = archive.stat().st_size, start
-    with open(archive, "rb") as f, tarfile.open(fileobj=f, mode="r|xz") as tar:
-        for member in tar:
-            tar.extract(member, dest, filter="data")
-            now = start + (end - start) * f.tell() / size
-            if now - last >= .005:
-                core.progress(now, text)
-                last = now
-
-
 def unpack_tools(core, here, cache):
     ident = (here / "tools.id").read_text(encoding="utf-8").strip()
     dest = cache / f"tools-{ident}"
@@ -56,7 +41,8 @@ def unpack_tools(core, here, cache):
         return dest
     for old in cache.glob("tools-*"):  # of an earlier release
         remove_tree(old)
-    unpack(core, here / TOOLS_ARCHIVE, dest, 0, .02, "Unpacking the build tools (a few minutes)")
+    remove_tree(dest)
+    core.unpack(here / TOOLS_ARCHIVE, dest, 0, .02, "Unpacking the build tools (a few minutes)")
     for name in OPEN_TOOLS:
         shutil.copytree(here / "tools" / name, dest / name, ignore=shutil.ignore_patterns("__pycache__"))
     (dest / ".complete").touch()
@@ -319,7 +305,8 @@ def build(core, data, rom, info, accepted, ms_accepted):
 def compile_game(core, short, tools, modules, game):
     with open(short / "build.log", "w", encoding="utf-8") as log:
         src = short / "src"
-        unpack(core, core.HERE / SOURCE_ARCHIVE, src, .04, .08, "Unpacking the sources")
+        remove_tree(src)
+        core.unpack(core.HERE / SOURCE_ARCHIVE, src, .04, .08, "Unpacking the sources")
         for path, cached in modules.items():
             remove_tree(src / path)
             shutil.copytree(cached, src / path)

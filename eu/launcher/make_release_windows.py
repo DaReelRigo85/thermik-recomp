@@ -7,10 +7,11 @@ Runs on Windows with LLVM, CMake, Ninja and the Visual Studio C++ tools (the
 GitHub windows runner has all of them). The zip holds the program, the sources
 (without RecompFrontend, with this port's patches applied) and the build tools,
 both packed with xz except for Python. Zig is the only compiler. Git is needed to
-assemble the release but not shipped. What the Windows build never reads is left out (see UNNEEDED_*). No ROM,
-no game code, no Windows SDK. Output in eu/dist/release/.
+assemble the release but not shipped. What the Windows build never reads is left out
+(see UNNEEDED_* here and in release_common.py). No ROM, no game code, no Windows
+SDK. Output in eu/dist/release/.
 """
-import argparse, hashlib, json, os, shutil, subprocess, sys, tarfile, urllib.request, zipfile
+import argparse, hashlib, json, os, shutil, subprocess, sys, urllib.request, zipfile
 from pathlib import Path
 
 EU = Path(__file__).resolve().parents[1]
@@ -20,28 +21,9 @@ WORK = EU / "dist" / "windows-work"
 PYTHON_VERSION = "3.12.8"
 PYTHON_URL = f"https://api.nuget.org/v3-flatcontainer/python/{PYTHON_VERSION}/python.{PYTHON_VERSION}.nupkg"
 sys.path.insert(0, str(EU / "launcher"))
-import t64_windows
+import release_common, t64_windows
+from release_common import UNNEEDED_SOURCE, UNNEEDED_SOURCE_WINDOWS, leave_out, size_of
 
-# Parts of the libraries that the Windows build never reads: shader compilers for
-# other systems, test data and prebuilt libraries RT64 does not link.
-UNNEEDED_SOURCE = """
-lib/RT64/src/contrib/dxc/lib/arm64
-lib/RT64/src/contrib/dxc/bin/arm64
-lib/RT64/src/contrib/dxc/lib/x64/*.so
-lib/RT64/src/contrib/dxc/lib/x64/*.dylib
-lib/RT64/src/contrib/dxc/bin/x64/dxc-linux
-lib/RT64/src/contrib/dxc/bin/x64/dxc-macos
-lib/RT64/src/contrib/spirv-cross/reference
-lib/RT64/src/contrib/spirv-cross/shaders*
-lib/RT64/src/contrib/spirv-cross/tests-other
-lib/RT64/src/contrib/mupen64plus-win32-deps/[!S]*
-lib/RT64/src/contrib/mupen64plus-win32-deps/SDL2_*
-lib/RT64/src/contrib/hlslpp/premake
-lib/RT64/src/contrib/xxHash/tests
-lib/RT64/src/contrib/zstd/tests
-lib/N64ModernRuntime/thirdparty/xxHash/tests
-lib/Pilotwings64Decomp/tools
-""".split()
 # Parts of the tools that the setup never runs: Zig's C and C++ libraries (it
 # compiles against the Microsoft ones and free-standing MIPS code), CTest, CPack,
 # pip and GitPython (there is no git in the release).
@@ -72,44 +54,13 @@ python/Scripts
 """.split()
 
 
-def leave_out(base, patterns):
-    for pattern in patterns:
-        found = list(base.glob(pattern))
-        if not found:
-            print(f"note: nothing to leave out for {pattern}")
-        for path in found:
-            if path.is_dir():
-                t64_windows.remove_tree(path)
-            elif path.exists():
-                path.chmod(0o700)
-                path.unlink()
-
-
-def size_of(folder):
-    files = [p for p in folder.rglob("*") if p.is_file()]
-    return f"{sum(p.stat().st_size for p in files) / 2**20:.0f} MB in {len(files)} files"
-
-
 def pack(folder):
     """Put the sources and all tools but Python into two xz archives."""
     tools, source = folder / "tools", folder / "source"
     print(f"Unpacked: tools {size_of(tools)}, sources {size_of(source)}", flush=True)
     packed = sorted(p.name for p in tools.iterdir() if p.name not in t64_windows.OPEN_TOOLS)
-
-    def clean(info):
-        if "__pycache__" in info.name.split("/"):
-            return None
-        info.uid = info.gid = 0
-        info.uname = info.gname = ""
-        return info
-
-    for archive, base, names in ((t64_windows.TOOLS_ARCHIVE, tools, packed),
-                                 (t64_windows.SOURCE_ARCHIVE, source, sorted(os.listdir(source)))):
-        print(f"Packing {archive}", flush=True)
-        with tarfile.open(folder / archive, "w:xz", preset=6) as tar:
-            for name in names:
-                tar.add(base / name, arcname=name, filter=clean)
-        print(f"{archive}: {(folder / archive).stat().st_size / 2**20:.0f} MB", flush=True)
+    release_common.pack(folder / t64_windows.TOOLS_ARCHIVE, tools, packed)
+    release_common.pack(folder / t64_windows.SOURCE_ARCHIVE, source, sorted(os.listdir(source)))
     with open(folder / t64_windows.TOOLS_ARCHIVE, "rb") as f:
         (folder / "tools.id").write_text(hashlib.file_digest(f, "sha256").hexdigest()[:12])
     for path in [tools / n for n in packed] + [source]:
@@ -289,7 +240,7 @@ def main():
 
     # The sources first: tools/patch_all.py below changes the checkout.
     run(sys.executable, EU / "launcher" / "Thermic64", "--make-folder", folder)
-    leave_out(folder / "source", UNNEEDED_SOURCE)
+    leave_out(folder / "source", UNNEEDED_SOURCE + UNNEEDED_SOURCE_WINDOWS)
     info = json.loads((folder / "submodules.json").read_text(encoding="utf-8"))
     info["repos"] = [r for r in info["repos"] if (folder / "source" / r).is_dir()]
     patch_sources(folder / "source", info["repos"])
