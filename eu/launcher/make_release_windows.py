@@ -241,8 +241,8 @@ def main():
     # The sources first: tools/patch_all.py below changes the checkout.
     run(sys.executable, EU / "launcher" / "Thermic64", "--make-folder", folder)
     leave_out(folder / "source", UNNEEDED_SOURCE + UNNEEDED_SOURCE_WINDOWS)
+    release_common.drop_missing_repos(folder)
     info = json.loads((folder / "submodules.json").read_text(encoding="utf-8"))
-    info["repos"] = [r for r in info["repos"] if (folder / "source" / r).is_dir()]
     patch_sources(folder / "source", info["repos"])
     for pin in info["fetch"].values():
         pin["archives"] = source_archives(pin["url"], pin["commit"])
