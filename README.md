@@ -131,7 +131,7 @@ Proton.
 | Channel | Release | Built from |
 |---|---|---|
 | Stable | `v0.1.0`, `v0.1.1`, … | `main`, on every code change |
-| Nightly | `nightly-<date>-<commit>`, marked as pre-release | `nightly`, at most once a night |
+| Nightly | `nightly-<date>-t<time>-<commit>` (UTC), marked as pre-release | `nightly`, at most once a night |
 
 - **RecompLauncher, added by GitHub link:** the game page's **Updates** tab
   lists the releases.

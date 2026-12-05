@@ -64,7 +64,7 @@ Ablauf:
   `*.md` und `.github/` geändert hat. Patchnummer zählt hoch, Start `v0.1.0`.
   Neue Minor-/Major-Version: "Run workflow", channel `stable`, Version angeben.
 - **Nightly:** Zeitplan 02:23 UTC aus `nightly`, nur bei solchen Änderungen seit
-  dem letzten Nightly. Tag `nightly-<Datum>-<Commit>`, die letzten 5 bleiben.
+  dem letzten Nightly. Tag `nightly-<Datum>-t<HHMM>-<Commit>` (UTC), die letzten 5 bleiben.
   Von Hand: "Run workflow", channel `nightly` (`force` baut ohne Änderung).
 - Zeitplan und "Run workflow" nutzen die Datei auf `main`. Workflow-Änderungen
   immer auf `main` **und** `nightly` halten (auch `eu-windows-release-build.yml`).
@@ -302,14 +302,23 @@ gespielt**):
   Pause nur Spieler 1; „Neustart“ im Menü startet beide.
 - Online ist offen (Paket 2b).
 
-### Rückmeldung 1b und Falle bei Nightlies vom selben Tag (05.12.2026)
+### Rückmeldung 1b und Reihenfolge der Nightlies (05.12.2026)
 
 Das freie Spiel allein läuft beim Inhaber (Auswahl, alle sechs Fahrzeuge,
-Neustart, "Bei Absturz", Pause). 2a ist noch nicht getestet: GitHub listete die
-neueste Nightly (`296e081`) unter den älteren desselben Tages, anscheinend nach
-dem Commit im Tag-Namen sortiert. Installiert war `d53825a`, dort fehlt die
-Zeile "Spieler". Nach dem Austausch des Programms muss die Einrichtung neu
-laufen.
+Neustart, "Bei Absturz", Pause). 2a ist noch nicht getestet.
+
+RecompLauncher sortiert nicht selbst: "neueste" Version ist der oberste Eintrag
+der Release-Liste von GitHub (`catalog.rs`, `latest_for` und `update_for`).
+GitHub ordnet Releases desselben Tages nach dem Tag-Namen. Mit
+`nightly-<Datum>-<Commit>` entschied also die Commit-ID, und `296e081` galt als
+älter als `d53825a`. Deshalb steht jetzt `t<HHMM>` vor der Commit-ID. Das "t"
+sortiert auch über den alten Tags. Dateinamen bleiben beim Datum.
+
+- Wer eine Version wählt, die nicht oben steht, hat sie in RecompLauncher
+  "gewählt" und bekommt keine Updates, bis er wieder die oberste installiert.
+- Ungeprüft: Stable und Nightly am selben Tag. Dann steht `v...` über
+  `nightly-...`, und ein späteres Nightly dieses Tages wird vermutlich erst
+  nach dem nächsten Datum angeboten.
 
 ## Als Nächstes
 
