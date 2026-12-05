@@ -10,10 +10,14 @@
 #   patch number counts up. For a new minor or major version: "Run workflow",
 #   channel stable, with that version.
 # Nightly: once per night from the branch nightly, only if it has such a change
-#   since the last nightly. Pre-release, tag nightly-<date>-<commit>. The last 5
-#   are kept.
+#   since the last nightly. Pre-release, tag nightly-<date>-t<HHMM>-<commit>
+#   (UTC). The last 5 are kept.
 #
 # Every build has its own tag, because RecompLauncher finds updates by the tag.
+# RecompLauncher takes the order of GitHub's release list, and GitHub orders
+# releases of the same day by their tag name. So a later tag must also sort
+# higher: the time comes before the commit id. Its "t" sorts above the commit
+# ids of the older tags nightly-<date>-<commit>.
 # File names carry only the date or version: for an AppImage added by hand,
 # RecompLauncher sees a newer one as the same game only if the names match
 # apart from such parts. So no commit id and no channel word in the file name:
@@ -115,8 +119,9 @@ jobs:
                   echo "::error::A version belongs to a stable build. Choose the channel stable."
                   exit 1
               fi
-              file="$(date -u +%Y%m%d)"
-              tag="nightly-$file-${head::7}"
+              now="$(date -u +%Y%m%d-t%H%M)"
+              file="${now%-*}"
+              tag="nightly-$now-${head::7}"
               last="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq \
                   '[.[] | select((.draft | not) and (.tag_name | startswith("nightly-")))] | sort_by(.published_at) | last | .tag_name // empty')"
           fi
@@ -172,10 +177,6 @@ jobs:
           } > notes.md
           options=()
           [ "$PRERELEASE" != true ] || options=(--prerelease)
-          # A second run for the same commit on the same day replaces the first.
-          if [ "$PRERELEASE" = true ]; then
-              gh release delete "$TAG" -R "$GITHUB_REPOSITORY" --cleanup-tag --yes 2> /dev/null || true
-          fi
           gh release create "$TAG" -R "$GITHUB_REPOSITORY" --draft --target "$SHA" \
               --title "$TAG" --notes-file notes.md "${options[@]}"
 
