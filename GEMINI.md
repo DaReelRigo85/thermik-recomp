@@ -67,7 +67,12 @@ Ablauf:
   dem letzten Nightly. Tag `nightly-<Datum>-<Commit>`, die letzten 5 bleiben.
   Von Hand: "Run workflow", channel `nightly` (`force` baut ohne Änderung).
 - Zeitplan und "Run workflow" nutzen die Datei auf `main`. Workflow-Änderungen
-  immer auf `main` **und** `nightly` halten.
+  immer auf `main` **und** `nightly` halten (auch `eu-windows-release-build.yml`).
+- **Windows:** wird neben Linux gebaut, vorerst nur in Nightlies. Nach einem Test
+  mit echter ROM `WINDOWS_IN_STABLE: true` setzen. Beide Builds laden in einen
+  Entwurf (zu groß für Actions-Artefakte); veröffentlicht wird erst, wenn alle
+  geklappt haben, sonst wird der Entwurf gelöscht. Scheitert Windows, gibt es
+  also auch kein Linux-Release.
 - Jeder Build hat einen eigenen Tag, weil RecompLauncher Updates am Tag erkennt.
 - Dateinamen enthalten nur Version bzw. Datum, weder Commit noch Kanalnamen.
   Dadurch bleibt es beim Hinzufügen von Hand ein Bibliothekseintrag, den man
@@ -182,18 +187,33 @@ Launcher selbst nicht ausprobiert:
   `Thermic64` und `submodules.json` aus dem neuen AppImage in den vorhandenen
   Spielordner kopiert.
 
-## Paket 4: Windows zum Testen (Branch `eu-windows`, von `nightly`)
+## Paket 4: Windows
 
-| Was | Warum |
+Zwei Wege:
+
+- **Entwickler-Build** (`eu/WINDOWS.md`): `eu/tools/build_windows_eu.ps1` +
+  `generate_eu_wsl.sh`; Erzeugen aus der ROM in WSL, Programm mit clang-cl.
+- **Release** `thermic64-recomp-<x>-windows-x64.zip`, auch RecompLauncher-Paket
+  (`eu/launcher/recomplauncher.windows.json`): baut ohne WSL und ohne
+  Adminrechte beim Spieler.
+
+| Was (Release) | Warum |
 |---|---|
-| `eu/tools/build_windows_eu.ps1` + `eu/tools/generate_eu_wsl.sh` | Wie beim US-Port: Erzeugen aus der ROM in WSL, Programm mit clang-cl unter Windows. WSL arbeitet in einer Kopie unter `~/.cache/thermic64-win` |
-| `eu/CMakeLists.txt`: Windows-Zweige (SDL2 von RT64, dxc.exe, DLL-Kopie, dbghelp, ws2_32, `src/crash_handler.cpp`) | Nach dem Vorbild von `CMakeLists.txt` |
-| `eu/src/online_host.cpp`: Winsock | Online-Multiplayer auch unter Windows |
-| `eu-windows-check.yml` + `eu/tools/ci/make_stubs.py` | Kompiliertest auf Windows ohne ROM, ohne Linken |
-| Anleitung `eu/WINDOWS.md` | |
+| `eu/launcher/make_release_windows.py`, Workflow `eu-windows-release-build.yml` | Packt Python+splat, PortableGit, clang-cl/lld, Zig, CMake, Ninja, MIPS-binutils, N64Recomp/RSPRecomp, xwin |
+| `eu/launcher/win_stub.c` (`Thermic64.exe`), `t64_windows.py` | Startet das mitgelieferte Python; Einrichtung, Start, Dialoge |
+| Zig für die MIPS-C-Patches | Das offizielle Windows-LLVM hat kein MIPS-Ziel |
+| xwin lädt C-Laufzeit und Windows SDK von Microsoft, erst nach Lizenz-Häkchen | Darf nicht mitgeliefert werden |
+| `subst`-Laufwerk beim Bauen, `portable.txt` neben der `.exe` | Leerzeichen/lange Pfade; Spielstände bleiben im Datenordner |
+| `tools.tar.xz`, `source.tar.xz`, Listen `UNNEEDED_*` in `make_release_windows.py` | Kleines Zip: gepackt, Unbenutztes weggelassen; nach dem Build wieder gelöscht |
+| `DEV_ONLY` in `eu/launcher/Thermic64` | Notizen und Doku (u. a. diese Datei) kommen in kein Release-Paket |
+| `eu/tools/ci/dummy_rom_test.py` | Kompletter Setup-Lauf mit Ersatz-ROM (Windows und Linux) |
+| `eu/CMakeLists.txt` Windows-Zweige, `eu/src/online_host.cpp` Winsock | |
 
-Offen: Build mit echter ROM und Spieltest unter Windows; Windows-Release und
-RecompLauncher-Variante (ohne WSL) gibt es nicht.
+Geprüft auf GitHub-Runnern mit **Ersatz-ROM** aus einem Pfad mit Leerzeichen:
+Downloads, Patches, ROM-Schritte, Kompilieren, Linken, `--version`, zweiter Lauf
+"Already built". Test: Push auf den Branch `eu-windows`.
+**Offen:** Build mit echter ROM, Spieltest, RecompLauncher unter Windows.
+Logs beim Spieler: `build.log` im Datenordner, `build\thermic64.log`.
 
 ## Als Nächstes
 
@@ -210,7 +230,10 @@ RecompLauncher-Variante (ohne WSL) gibt es nicht.
    GPL; Copyright-Dateien bleiben enthalten, Paketliste in
    `rootfs-packages.txt`, Quellcode-Bereitstellung klären). GitHub-Assets
    höchstens 2 GiB.
-4. **Paket 4:** Windows. Erst Machbarkeit prüfen, Entscheidung offen.
+4. **Windows:** Nightly mit echter ROM testen (Einrichtung, Spiel, Online,
+   RecompLauncher), danach `WINDOWS_IN_STABLE: true`.
+5. Vor Veröffentlichung auch fürs Windows-Zip: Quellcode-Bereitstellung für die
+   GPL-Werkzeuge (binutils, PortableGit) klären.
 
 ## Vorgaben von RecompLauncher
 
@@ -245,8 +268,5 @@ und https://recomplauncher.com/schema/recomplauncher.json
   überdecken (alter Wert `127.0.0.1:46464`). Noch prüfen.
 - Die Relay-Adresse ist für jeden lesbar, der Repo oder Release sieht. Limits
   und Zugriffsschutz des Relays prüfen.
-- **Datenordner:** Linux ist über `XDG_DATA_HOME` gelöst; Windows
-  (`%LOCALAPPDATA%`) ist offen.
-- **Windows-Risiken:** heutiger Weg braucht WSL und Visual Studio Build Tools;
-  die EU-Skripte sind Bash für Linux; N64Recomp stürzt laut
-  `tools/wsl_build_recompiler.sh` als Windows-Build ab.
+- **Datenordner:** Linux über `XDG_DATA_HOME`, Windows über `portable.txt` im
+  Build-Ordner (siehe Paket 4).
