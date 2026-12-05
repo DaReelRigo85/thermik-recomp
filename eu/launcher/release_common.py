@@ -7,7 +7,7 @@ needs, and the xz archives.
 (the Linux release) leaves the unneeded sources out of <release folder>/source
 and packs the rest into source.tar.xz, which the setup unpacks.
 """
-import os, shutil, stat, sys, tarfile
+import json, os, shutil, stat, sys, tarfile
 from pathlib import Path
 
 SOURCE_ARCHIVE = "source.tar.xz"
@@ -63,6 +63,14 @@ def leave_out(base, patterns):
                 path.unlink()
 
 
+def drop_missing_repos(folder):
+    """A setup makes a repository of each listed library: not of those left out."""
+    stored = folder / "submodules.json"
+    info = json.loads(stored.read_text(encoding="utf-8"))
+    info["repos"] = [r for r in info["repos"] if (folder / "source" / r).is_dir()]
+    stored.write_text(json.dumps(info, indent=2), encoding="utf-8")
+
+
 def size_of(folder):
     files = [p for p in folder.rglob("*") if p.is_file() and not p.is_symlink()]
     return f"{sum(p.stat().st_size for p in files) / 2**20:.0f} MB in {len(files)} files"
@@ -87,6 +95,7 @@ def main(argv):
     folder = Path(argv[0]).resolve()
     source = folder / "source"
     leave_out(source, UNNEEDED_SOURCE + UNNEEDED_SOURCE_LINUX)
+    drop_missing_repos(folder)
     print(f"Unpacked sources: {size_of(source)}", flush=True)
     pack(folder / SOURCE_ARCHIVE, source, sorted(os.listdir(source)))
     remove_tree(source)
