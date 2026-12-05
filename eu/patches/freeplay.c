@@ -61,10 +61,19 @@ void func_803273C8(RocketBeltData* arg0, u8 arg1);
 
 #define FREE_END_SECONDS 3.5f
 #define FREE_END_SKIP_AFTER 1.0f
+// A hit that costs points in a flight test: restart after this time, so the
+// bounce is still seen.
+#define FREE_HIT_SECONDS 1.5f
+// Contacts right after the start do not count.
+#define FREE_HIT_GRACE 2.0f
+// The rocket belt also "costs points" for putting the feet down outside the
+// landing pad. Below this speed it is no crash.
+#define FREE_BELT_HIT_SPEED 5.0f
 
 #define FREE_ISLANDS 4
 #define FREE_VEHICLES 3
 #define FREE_PILOTS 6
+#define FREE_ROWS 4
 
 s32 gFreePlayActive = 0;
 static s32 sReopen = 0;
@@ -73,11 +82,14 @@ static s32 sSelIsland = 0;
 static s32 sSelVehicle = 0;
 static s32 sSelPilot = 0;
 static s32 sSelRow = 0;
+static s32 sSelCrashContinue = 0; // 0: a hit restarts the flight
 
 // After a landing, a crash or a dive into the water: seconds since the end of
 // the flight, negative while flying.
 static f32 sEndTime = -1.0f;
 static u8 sEndLanded = 0;
+// Seconds since a hit that restarts the flight, negative without one.
+static f32 sHitTime = -1.0f;
 
 static const u16 sIslandMaps[FREE_ISLANDS] = {
     MAP_HOLIDAY_ISLAND, MAP_CRESCENT_ISLAND, MAP_LITTLE_STATES, MAP_EVER_FROST_ISLAND,
@@ -115,6 +127,7 @@ s32 freeplayOnTitleLoad(void) {
 
     gFreePlayActive = 0;
     sEndTime = -1.0f;
+    sHitTime = -1.0f;
     return wasActive;
 }
 
@@ -180,18 +193,25 @@ static void freeBeginBoxes(void) {
     uvGfxBindTexture(GFX_STATE_TEXTURE_NONE);
 }
 
+// Rows of the selection screen, from the top.
+#define FREE_ROW_Y(row) (160 - (row) * 40)
+#define FREE_ROW_HEIGHT 37
+
 static void freeDrawSelectScreen(s32 failed) {
     Camera* camera = D_80362690->unkC[D_80362690->unk9C].unk70;
-    const char* values[3];
-    const char* labels[3];
+    const char* values[FREE_ROWS];
+    const char* labels[FREE_ROWS];
     s32 row;
 
     labels[0] = freeText("Island", "Insel", "Ile");
     labels[1] = freeText("Vehicle", "Fahrzeug", "Engin");
     labels[2] = freeText("Pilot", "Pilot", "Pilote");
+    labels[3] = freeText("On crash", "Bei Absturz", "En cas de choc");
     values[0] = freeIslandName(sSelIsland);
     values[1] = freeVehicleName(sVehicles[sSelVehicle]);
     values[2] = splitPilotName(sPilots[sSelPilot]);
+    values[3] = sSelCrashContinue ? freeText("Fly on", "Weiterfliegen", "Continuer")
+                                  : freeText("Restart", "Neustart", "Recommencer");
 
     uvGfxBegin();
     uvChan_80204FC4(camera->unk22C);
@@ -199,35 +219,36 @@ static void freeDrawSelectScreen(s32 failed) {
 
     freeBeginBoxes();
     splitDrawBoxFill(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, 0x00, 0x06, 0x12, 0x9C);
-    splitDrawBoxFill(18, 198, 302, 226, 0x0C, 0x16, 0x2E, 0xE2);
-    splitDrawBoxBorder(18, 198, 302, 226, 2, 0x00, 0xFF, 0xFF, 0xFF);
-    for (row = 0; row < 3; row++) {
-        s32 y0 = 142 - row * 48;
+    splitDrawBoxFill(18, 201, 302, 228, 0x0C, 0x16, 0x2E, 0xE2);
+    splitDrawBoxBorder(18, 201, 302, 228, 2, 0x00, 0xFF, 0xFF, 0xFF);
+    for (row = 0; row < FREE_ROWS; row++) {
+        s32 y0 = FREE_ROW_Y(row);
+        s32 y1 = y0 + FREE_ROW_HEIGHT;
 
         if (row == sSelRow) {
-            splitDrawBoxFill(30, y0, 290, y0 + 42, 0x24, 0x34, 0x5C, 0xEC);
-            splitDrawBoxBorder(30, y0, 290, y0 + 42, 2, 0xFF, 0xE6, 0x40, 0xFF);
+            splitDrawBoxFill(30, y0, 290, y1, 0x24, 0x34, 0x5C, 0xEC);
+            splitDrawBoxBorder(30, y0, 290, y1, 2, 0xFF, 0xE6, 0x40, 0xFF);
         } else {
-            splitDrawBoxFill(30, y0, 290, y0 + 42, 0x0C, 0x12, 0x24, 0xDC);
-            splitDrawBoxBorder(30, y0, 290, y0 + 42, 1, 0x48, 0x70, 0xA8, 0xFF);
+            splitDrawBoxFill(30, y0, 290, y1, 0x0C, 0x12, 0x24, 0xDC);
+            splitDrawBoxBorder(30, y0, 290, y1, 1, 0x48, 0x70, 0xA8, 0xFF);
         }
     }
-    splitDrawBoxFill(18, 16, 302, 40, 0x08, 0x0C, 0x18, 0xD8);
+    splitDrawBoxFill(18, 12, 302, 36, 0x08, 0x0C, 0x18, 0xD8);
     func_803141E4();
 
-    splitPrintBoldCentered(160, 202, freeText("FREE PLAY", "FREIES SPIEL", "VOL LIBRE"), 0x00, 0xFF, 0xFF, 0xFF);
-    for (row = 0; row < 3; row++) {
-        s32 y0 = 142 - row * 48;
+    splitPrintBoldCentered(160, 205, freeText("FREE PLAY", "FREIES SPIEL", "VOL LIBRE"), 0x00, 0xFF, 0xFF, 0xFF);
+    for (row = 0; row < FREE_ROWS; row++) {
+        s32 y0 = FREE_ROW_Y(row);
 
-        splitPrintBoldCentered(160, y0 + 22, labels[row], 0x98, 0xB0, 0xCC, 0xFF);
-        splitPrintBoldCentered(160, y0 + 4, values[row], 0xFF, (row == sSelRow) ? 0xE6 : 0xFF,
+        splitPrintBoldCentered(160, y0 + 19, labels[row], 0x98, 0xB0, 0xCC, 0xFF);
+        splitPrintBoldCentered(160, y0 + 2, values[row], 0xFF, (row == sSelRow) ? 0xE6 : 0xFF,
                                (row == sSelRow) ? 0x50 : 0xFF, 0xFF);
     }
     if (failed) {
-        splitPrintBoldCentered(160, 19, freeText("Not available", "Nicht verfuegbar", "Indisponible"), 0xFF, 0x55,
+        splitPrintBoldCentered(160, 15, freeText("Not available", "Nicht verfuegbar", "Indisponible"), 0xFF, 0x55,
                                0x55, 0xFF);
     } else {
-        splitPrintBoldCentered(160, 19, freeText("A Start   B Back", "A Start   B Titel", "A Depart   B Retour"),
+        splitPrintBoldCentered(160, 15, freeText("A Start   B Back", "A Start   B Titel", "A Depart   B Retour"),
                                0xFF, 0xE6, 0x50, 0xFF);
     }
     uvFontGenDlist();
@@ -258,11 +279,11 @@ s32 freeplayRunSelectScreen(void) {
         }
 
         if ((sy > 0.55f && !stickLock) || (press & U_JPAD)) {
-            sSelRow = (sSelRow + 2) % 3;
+            sSelRow = (sSelRow + FREE_ROWS - 1) % FREE_ROWS;
             stickLock = 1;
             sndPlaySfx(SFX_UI_MOVE_CHIME);
         } else if ((sy < -0.55f && !stickLock) || (press & D_JPAD)) {
-            sSelRow = (sSelRow + 1) % 3;
+            sSelRow = (sSelRow + 1) % FREE_ROWS;
             stickLock = 1;
             sndPlaySfx(SFX_UI_MOVE_CHIME);
         } else if ((sx > 0.55f && !stickLock) || (press & R_JPAD)) {
@@ -289,8 +310,10 @@ s32 freeplayRunSelectScreen(void) {
                 sSelIsland = (sSelIsland + step + FREE_ISLANDS) % FREE_ISLANDS;
             } else if (sSelRow == 1) {
                 sSelVehicle = (sSelVehicle + step + FREE_VEHICLES) % FREE_VEHICLES;
-            } else {
+            } else if (sSelRow == 2) {
                 sSelPilot = (sSelPilot + step + FREE_PILOTS) % FREE_PILOTS;
+            } else {
+                sSelCrashContinue ^= 1;
             }
         }
 
@@ -320,12 +343,14 @@ void freeplayAfterTaskLoad(Unk80362690* arg0) {
     // The state of a finished task: no goals, no "land now", no time limit.
     arg0->unkA0 = 0;
     sEndTime = -1.0f;
+    sHitTime = -1.0f;
 }
 
 static s32 freeRestart(Unk80362690* arg0) {
     func_8032D51C(0);
     func_802ECE94(arg0);
     sEndTime = -1.0f;
+    sHitTime = -1.0f;
     return GAME_STATE_TEST_SETUP;
 }
 
@@ -339,8 +364,11 @@ static s32 freeLeave(Unk80362690* arg0, s32 reopen) {
     return GAME_STATE_TITLE;
 }
 
-static void freeMovementFrame(Unk80362690* arg0, Unk80362690_Unk0* slot) {
+// Returns TRUE when the vehicle took a hit that would cost points in a test.
+static s32 freeMovementFrame(Unk80362690* arg0, Unk80362690_Unk0* slot) {
     u8 status = 1;
+    s32 hit = FALSE;
+    f32 speed;
 
     switch (slot->veh) {
     case VEHICLE_HANG_GLIDER:
@@ -355,6 +383,7 @@ static void freeMovementFrame(Unk80362690* arg0, Unk80362690_Unk0* slot) {
         }
         func_802EDAF0(slot, &D_803676F0->unk10, D_803676F0->unk10.m[3][2], D_803676F0->unk1B0, slot->unk24, 1.0f,
                       0.0f, D_803676F0->unk4, D_803676F0->unk8D, D_803676F0->unkE8, status);
+        hit = (D_803676F0->unk8D != 0);
         break;
     case VEHICLE_GYROCOPTER:
         D_803676F4 = (GyrocopterData*)slot->vehicleData;
@@ -374,10 +403,12 @@ static void freeMovementFrame(Unk80362690* arg0, Unk80362690_Unk0* slot) {
         if (status == 5) {
             slot->unkA = 5;
         }
+        hit = (D_803676F4->unkC1 != 0);
         break;
     case VEHICLE_ROCKET_BELT:
         D_803676F8 = (RocketBeltData*)slot->vehicleData;
         D_803676F8->unkF8 = 1.0f;
+        speed = D_803676F8->unk1F4; // before a hit slows the pilot down
         rocketBeltMovementFrame(D_803676F8, arg0->state);
         switch (D_803676F8->unk90) {
         case 0: status = 1; break;
@@ -388,8 +419,18 @@ static void freeMovementFrame(Unk80362690* arg0, Unk80362690_Unk0* slot) {
         }
         func_802EDAF0(slot, &D_803676F8->unk10, D_803676F8->unk10.m[3][2], D_803676F8->unk1F4, D_803676F8->unk114,
                       D_803676F8->unkF8, 0.0f, D_803676F8->unk4, D_803676F8->unk91, D_803676F8->unkE8, status);
+        hit = (D_803676F8->unk91 != 0) && (speed > FREE_BELT_HIT_SPEED);
+        // "Points off" means nothing here, not even for a soft contact.
+        if (D_803676F8->unk91 != 0) {
+            hudWarningText(-1, 0.0f, 0.0f);
+        }
         break;
     }
+    // The same for the other vehicles.
+    if (hit) {
+        hudWarningText(-1, 0.0f, 0.0f);
+    }
+    return hit;
 }
 
 // The same sequence as after a real flight test (landing message, then the end),
@@ -588,7 +629,12 @@ s32 freeplayUpdate(Unk80362690* arg0) {
     windObjFrameUpdate();
 
     if (sEndTime < 0.0f) {
-        freeMovementFrame(arg0, slot);
+        s32 flying = (slot->unkA == 1); // not already landed or going down
+
+        if (freeMovementFrame(arg0, slot) && flying && !sSelCrashContinue && sHitTime < 0.0f &&
+            D_8034F850 > FREE_HIT_GRACE) {
+            sHitTime = 0.0f;
+        }
         if (freeFlightOver(slot)) {
             freeBeginEnd(slot);
         }
@@ -596,6 +642,13 @@ s32 freeplayUpdate(Unk80362690* arg0) {
         freeEndFrame(slot);
         if (sEndTime >= FREE_END_SECONDS ||
             (sEndTime >= FREE_END_SKIP_AFTER && demoButtonPress(arg0->unk9C, A_BUTTON | START_BUTTON) != 0)) {
+            return freeRestart(arg0);
+        }
+    }
+
+    if (sHitTime >= 0.0f) {
+        sHitTime += D_8034F854;
+        if (sHitTime >= FREE_HIT_SECONDS) {
             return freeRestart(arg0);
         }
     }
@@ -608,7 +661,7 @@ s32 freeplayUpdate(Unk80362690* arg0) {
     uvGfxEnd();
     func_80313D74();
 
-    if (sEndTime < 0.0f && (demoButtonPress(arg0->unk9C, START_BUTTON) != 0) &&
+    if (sEndTime < 0.0f && sHitTime < 0.0f && (demoButtonPress(arg0->unk9C, START_BUTTON) != 0) &&
         (demoButtonCheck(arg0->unk9C, A_BUTTON) == 0) && (slot->unkA != 3) && (slot->unkA != 4)) {
         return freePause(arg0, slot);
     }
