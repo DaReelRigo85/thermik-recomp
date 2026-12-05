@@ -1,5 +1,7 @@
-Build tools shipped in tools\ of the Windows release. Each keeps its own license
-(in its folder under tools\ or in this licenses folder).
+Build tools shipped with the Windows release. Python and redist lie in tools\,
+the others are packed in tools.tar.xz, which the setup unpacks. Each keeps its
+own license (in its folder or in this licenses folder). Parts the setup never
+uses are left out (the list is in eu/launcher/make_release_windows.py).
 
 python      Python (PSF license), with splat and its packages      https://www.python.org
 git         Git for Windows, PortableGit (GPL-2.0 and others)      https://github.com/git-for-windows/git

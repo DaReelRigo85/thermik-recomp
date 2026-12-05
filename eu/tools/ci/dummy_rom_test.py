@@ -7,7 +7,7 @@ could never run; the test shows that every shipped tool runs, from a folder with
 spaces, up to a linked program. On Windows it first gives up the right to create
 symbolic links: CI machines have it, players normally do not.
 """
-import hashlib, os, re, shutil, subprocess, sys
+import hashlib, os, re, shutil, subprocess, sys, tarfile
 from pathlib import Path
 
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -65,17 +65,36 @@ rom_path = work / "Recomp Library" / "dummy rom.z64"
 rom_path.write_bytes(rom)
 sha1 = hashlib.sha1(rom).hexdigest()
 real = "fa4e0a1941eea83e09ca00197569e2464d70ecb0"
-for name in ("Thermic64", "source/eu/tools/build_eu_elf.sh", "source/eu/config/pilotwings64.eu.yaml"):
-    path = copy / name
+
+
+def size_of(path):
+    files = [p for p in ([path] if path.is_file() else path.rglob("*")) if p.is_file()]
+    return f"{sum(p.stat().st_size for p in files) / 2**20:8.0f} MB {len(files):6} files"
+
+
+print("release folder:", size_of(copy))
+# The Windows release packs its sources: unpack them to change them, then pack again.
+source = copy / "source"
+if windows:
+    source = work / "source"
+    with tarfile.open(copy / "source.tar.xz") as tar:
+        tar.extractall(source, filter="data")
+for path in (copy / "Thermic64", source / "eu/tools/build_eu_elf.sh", source / "eu/config/pilotwings64.eu.yaml"):
+    name = path.name
     text = path.read_bytes()
     assert real.encode() in text, name
     path.write_bytes(text.replace(real.encode(), sha1.encode()))
 
 # Instruction patches and hooks name real instructions; zeros have none.
-toml = copy / "source" / "eu" / "recomp" / "pilotwings64.eu.toml"
+toml = source / "eu" / "recomp" / "pilotwings64.eu.toml"
 text = re.sub(r"^\[\[patches\.(instruction|hook)\]\].*?(?=^\[|\Z)", "",
               toml.read_text(encoding="utf-8"), flags=re.S | re.M)
 toml.write_text(text, encoding="utf-8", newline="\n")
+if windows:
+    with tarfile.open(copy / "source.tar.xz", "w:xz", preset=0) as tar:
+        for path in sorted(source.iterdir()):
+            tar.add(path, arcname=path.name)
+    shutil.rmtree(source)
 
 # Piped on purpose: Thermic64.exe has no console and passes its output on only then.
 result = subprocess.run([*launcher, "--prepare", f"--game={rom_path}", "--data", str(data),
@@ -90,6 +109,10 @@ if result.returncode:
     sys.exit(f"setup failed with {result.returncode}")
 exe = data / "build" / ("Thermic64Recomp.exe" if windows else "Thermic64Recomp")
 assert exe.is_file()
+for path in sorted([*data.iterdir(), *(data / "cache").glob("*")] if (data / "cache").is_dir() else data.iterdir()):
+    print(f"data/{path.relative_to(data).as_posix():40}", size_of(path))
+if windows:  # unpacked tools and sources are removed after a successful build
+    assert not (data / "src").exists() and not list((data / "cache").glob("tools-*"))
 env = dict(os.environ)
 if not windows:
     env["LD_LIBRARY_PATH"] = str(exe.parent / "lib")

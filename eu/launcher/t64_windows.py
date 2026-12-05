@@ -1,16 +1,22 @@
 """Windows half of eu/launcher/Thermic64.
 
-A Windows release ships its build tools in tools/ (Python with splat, Git with
-bash, LLVM, CMake, Ninja, MIPS binutils, the two recompilers, xwin). Only the
+A Windows release ships its build tools (Git with bash, LLVM, Zig, CMake, Ninja,
+MIPS binutils, the two recompilers, xwin) and the sources packed, to keep the
+download small; only Python with splat and the C++ runtime lie open in tools/.
+The setup unpacks both into the data folder and removes them again after a
+successful build. Only the
 Microsoft C runtime and Windows SDK are not shipped: xwin downloads them from
 Microsoft on the player's PC, after the player accepts the license. No WSL, no
 Visual Studio, no administrator rights.
 """
-import collections, ctypes, os, re, shutil, string, subprocess, sys
+import collections, ctypes, os, re, shutil, string, subprocess, sys, tarfile
 from contextlib import contextmanager
 from pathlib import Path
 
 MS_LICENSE_URL = "https://go.microsoft.com/fwlink/?LinkId=2086102"
+TOOLS_ARCHIVE, SOURCE_ARCHIVE = "tools.tar.xz", "source.tar.xz"
+# Lie open in the release: the launcher needs them before anything is unpacked.
+OPEN_TOOLS = ("python", "redist")
 # Longer data folders are mapped to a drive letter too: the library build nests
 # deeply and Windows tools stop at 260 characters.
 MAX_PLAIN_PATH = 40
@@ -21,12 +27,48 @@ def default_data():
     return Path(base) / "thermic64-recomp"
 
 
-def tools_dir(here):
-    tools = here / "tools"
-    if not (tools / "python").is_dir():
-        raise RuntimeError("This folder is not a Windows release (tools\\ is missing). "
-                           "To build from a checkout see eu\\WINDOWS.md.")
-    return tools
+def check_release(here):
+    missing = [n for n in (TOOLS_ARCHIVE, SOURCE_ARCHIVE, "tools.id") if not (here / n).is_file()]
+    if missing:
+        raise RuntimeError(f"This folder is not a complete Windows release ({', '.join(missing)} "
+                           "missing). Unpack the whole zip. To build from a checkout see eu\\WINDOWS.md.")
+
+
+def unpack(core, archive, dest, start, end, text):
+    """Unpack one of the release's archives; the progress runs from start to end."""
+    core.progress(start, text)
+    remove_tree(dest)
+    dest.mkdir(parents=True)
+    size, last = archive.stat().st_size, start
+    with open(archive, "rb") as f, tarfile.open(fileobj=f, mode="r|xz") as tar:
+        for member in tar:
+            tar.extract(member, dest, filter="data")
+            now = start + (end - start) * f.tell() / size
+            if now - last >= .005:
+                core.progress(now, text)
+                last = now
+
+
+def unpack_tools(core, here, cache):
+    ident = (here / "tools.id").read_text(encoding="utf-8").strip()
+    dest = cache / f"tools-{ident}"
+    if (dest / ".complete").is_file():
+        return dest
+    for old in cache.glob("tools-*"):  # of an earlier release
+        remove_tree(old)
+    unpack(core, here / TOOLS_ARCHIVE, dest, 0, .02, "Unpacking the build tools (a few minutes)")
+    for name in OPEN_TOOLS:
+        shutil.copytree(here / "tools" / name, dest / name, ignore=shutil.ignore_patterns("__pycache__"))
+    (dest / ".complete").touch()
+    return dest
+
+
+def clean_up(folder):
+    """Free disk space. A file that is still in use must not fail a finished setup."""
+    try:
+        remove_tree(folder)
+    except OSError as error:
+        print(f"Could not remove {folder}: {error}", flush=True)
 
 
 def tool_env(tools, extra_path=()):
@@ -47,14 +89,18 @@ def tool_env(tools, extra_path=()):
     return env
 
 
+def use_tools(tools):
+    """For this process and the git calls of the common code."""
+    env = tool_env(tools)
+    for key in [k for k in os.environ if k not in env]:
+        del os.environ[key]
+    os.environ.update(env)
+
+
 def use_shipped_tools(here):
-    """For the git calls of the common code."""
     tools = here / "tools"
     if tools.is_dir():
-        env = tool_env(tools)
-        for key in [k for k in os.environ if k not in env]:
-            del os.environ[key]
-        os.environ.update(env)
+        use_tools(tools)
 
 
 # ------------------------------------------------------------ short paths ----
@@ -88,14 +134,22 @@ def sdk_ready(cache):
     return (cache / SDK_DIR / ".complete").is_file()
 
 
-def windows_sdk(core, tools, cache, accepted):
-    sdk = cache / SDK_DIR
-    if sdk_ready(cache):
-        return sdk
-    if not accepted:
+def require_consent(core, cache, info, accepted, ms_accepted):
+    """Fail before the long unpacking if a download is needed but not allowed."""
+    for path, pin in info["fetch"].items():
+        if not accepted and not (cache / f"{Path(path).name}-{pin['commit'][:12]}" / ".complete").is_file():
+            raise core.Fail(f"{Path(path).name} must be downloaded. Allow downloads "
+                            "(--accept-downloads) and run the setup again.")
+    if not ms_accepted and not sdk_ready(cache):
         raise core.Fail("The setup needs the Microsoft C runtime and Windows SDK. Start Thermic64 "
                         f"again and answer Yes to their license ({MS_LICENSE_URL}), or pass "
                         "--accept-ms-license.")
+
+
+def windows_sdk(core, tools, cache):
+    sdk = cache / SDK_DIR
+    if sdk_ready(cache):
+        return sdk
     core.progress(0.03, "Downloading the Microsoft SDK (several hundred MB)")
     shutil.rmtree(sdk, ignore_errors=True)
     shutil.rmtree(cache / "winsdk", ignore_errors=True)  # layout of earlier releases
@@ -182,22 +236,36 @@ def run_step(core, log, cmd, cwd, env, value, text, until=None):
 
 def build(core, data, rom, info, accepted, ms_accepted):
     """Build the game in data\\build from the verified ROM bytes."""
-    tools = tools_dir(core.HERE)
+    check_release(core.HERE)
     cache = data / "cache"
     cache.mkdir(parents=True, exist_ok=True)
-    modules = {path: core.fetch_module(cache, path, pin, accepted)
-               for path, pin in info["fetch"].items()}
-    sdk = windows_sdk(core, tools, cache, ms_accepted)
+    require_consent(core, cache, info, accepted, ms_accepted)
     game, stamp = data / "build", data / "build" / "stamp.json"
     game.mkdir(parents=True, exist_ok=True)
     stamp.unlink(missing_ok=True)
     (game / "pw64.eu.z64").write_bytes(rom)
 
-    with short_path(data) as short, open(data / "build.log", "w", encoding="utf-8") as log:
+    with short_path(data) as short:
+        tools = unpack_tools(core, core.HERE, short / "cache")
+        saved = dict(os.environ)
+        try:
+            use_tools(tools)
+            modules = {path: core.fetch_module(cache, path, pin, accepted)
+                       for path, pin in info["fetch"].items()}
+            windows_sdk(core, tools, cache)
+            compile_game(core, short, tools, modules, info, game)
+        finally:
+            os.environ.clear()
+            os.environ.update(saved)
+        # Only after success: a repeated attempt then starts without unpacking again.
+        for folder in (short / "src", tools, short / "cache" / "zig"):
+            clean_up(folder)
+
+
+def compile_game(core, short, tools, modules, info, game):
+    with open(short / "build.log", "w", encoding="utf-8") as log:
         src = short / "src"
-        core.progress(0.08, "Copying the sources")
-        remove_tree(data / "src")
-        core.copy_source(src, exclude=info["fetch"])
+        unpack(core, core.HERE / SOURCE_ARCHIVE, src, .04, .08, "Unpacking the sources")
         # The patch scripts use "git apply": each library needs its own repository.
         for rel in info["repos"]:
             for cmd in (["init", "-q"], ["add", "-A", "-f"]):
@@ -258,7 +326,6 @@ def build(core, data, rom, info, accepted, ms_accepted):
             shutil.copy2(f, game / f.name)
         # Keeps settings, saves and the log next to the game, in the data folder.
         (game / "portable.txt").write_text("Settings and saves are kept in this folder.\n")
-    remove_tree(data / "src")
 
 
 def remove_tree(folder):

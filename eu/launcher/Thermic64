@@ -21,8 +21,14 @@ EXE = "Thermic64Recomp"
 WINDOWS = os.name == "nt"
 BIN = EXE + (".exe" if WINDOWS else "")
 HERE = Path(__file__).resolve().parent
-SOURCE = HERE / "source" if (HERE / "source").is_dir() else HERE.parents[1]
+# A release has its sources next to it (packed on Windows) and submodules.json.
+SOURCE = HERE / "source" if (HERE / "source").is_dir() or (HERE / "submodules.json").is_file() \
+    else HERE.parents[1]
 FETCHED = ["lib/RecompFrontend"]  # never shipped: no published licence
+# Notes and tooling for development; a release only needs what the build reads.
+# Licence texts stay in.
+DEV_ONLY = ["GEMINI.md", "README.md", "CHANGELOG.md", "CONTRIBUTING.md", "docs",
+            "eu/README.md", "eu/WINDOWS.md", "eu/tools/ci"]
 # Where the data folder appears inside the build sandbox. The libraries' shader
 # commands break on spaces, and launcher libraries often have them in the path.
 SANDBOX_DATA = "/thermic64data"
@@ -477,7 +483,7 @@ def copy_tracked(dest, exclude):
     """Copy only files git tracks, so nothing built or ROM-derived gets shipped."""
     names = git_out("ls-files", "-z", "--recurse-submodules", cwd=SOURCE).split("\0")
     for name in filter(None, names):
-        if any(name == e or name.startswith(e + "/") for e in exclude):
+        if any(name == e or name.startswith(e + "/") for e in exclude) or ".github" in name.split("/"):
             continue
         src, dst = SOURCE / name, dest / name
         # Windows lets only administrators create symbolic links, and the zip stores
@@ -498,7 +504,7 @@ def make_folder(out):
     if out.exists():
         raise Fail(f"{out} exists already; remove it first.")
     out.mkdir(parents=True)
-    copy_tracked(out / "source", info["fetch"])
+    copy_tracked(out / "source", [*info["fetch"], *DEV_ONLY])
     manifest = "recomplauncher.windows.json" if WINDOWS else "recomplauncher.json"
     shutil.copy2(HERE / "Thermic64", out / "Thermic64")
     shutil.copy2(HERE / manifest, out / "recomplauncher.json")

@@ -8,6 +8,10 @@ Die Einrichtung baut aus der eigenen EU-ROM und fragt vor den Downloads
 (RecompFrontend; C-Laufzeit und Windows SDK von Microsoft). Mehrere GB frei
 halten. **Noch nicht mit echter ROM geprüft.**
 
+Das Zip ist klein gehalten: Quellen und Werkzeuge liegen gepackt darin
+(`tools.tar.xz`, `source.tar.xz`). Die Einrichtung entpackt sie in den
+Datenordner und löscht sie nach erfolgreichem Build wieder.
+
 Daten und Logs: `%LOCALAPPDATA%\thermic64-recomp` (RecompLauncher: Datenordner
 des Spiels), darin `build.log` und `build\thermic64.log`.
 

@@ -5,10 +5,11 @@
 
 Runs on Windows with LLVM, CMake, Ninja and the Visual Studio C++ tools (the
 GitHub windows runner has all of them). The zip holds the program, the sources
-(without RecompFrontend) and the build tools. No ROM, no game code, no Windows
-SDK. Output in eu/dist/release/.
+(without RecompFrontend) and the build tools, both packed with xz except for
+Python. What the Windows build never reads is left out (see UNNEEDED_*). No ROM,
+no game code, no Windows SDK. Output in eu/dist/release/.
 """
-import argparse, hashlib, os, shutil, subprocess, sys, urllib.request, zipfile
+import argparse, hashlib, json, os, shutil, subprocess, sys, tarfile, urllib.request, zipfile
 from pathlib import Path
 
 EU = Path(__file__).resolve().parents[1]
@@ -17,6 +18,136 @@ OUT = EU / "dist" / "release"
 WORK = EU / "dist" / "windows-work"
 PYTHON_VERSION = "3.12.8"
 PYTHON_URL = f"https://api.nuget.org/v3-flatcontainer/python/{PYTHON_VERSION}/python.{PYTHON_VERSION}.nupkg"
+sys.path.insert(0, str(EU / "launcher"))
+import t64_windows
+
+# Parts of the libraries that the Windows build never reads: shader compilers for
+# other systems, test data and prebuilt libraries RT64 does not link.
+UNNEEDED_SOURCE = """
+lib/RT64/src/contrib/dxc/lib/arm64
+lib/RT64/src/contrib/dxc/bin/arm64
+lib/RT64/src/contrib/dxc/lib/x64/*.so
+lib/RT64/src/contrib/dxc/lib/x64/*.dylib
+lib/RT64/src/contrib/dxc/bin/x64/dxc-linux
+lib/RT64/src/contrib/dxc/bin/x64/dxc-macos
+lib/RT64/src/contrib/spirv-cross/reference
+lib/RT64/src/contrib/spirv-cross/shaders*
+lib/RT64/src/contrib/spirv-cross/tests-other
+lib/RT64/src/contrib/mupen64plus-win32-deps/[!S]*
+lib/RT64/src/contrib/mupen64plus-win32-deps/SDL2_*
+lib/RT64/src/contrib/hlslpp/premake
+lib/RT64/src/contrib/xxHash/tests
+lib/RT64/src/contrib/zstd/tests
+lib/N64ModernRuntime/thirdparty/xxHash/tests
+lib/Pilotwings64Decomp/tools
+""".split()
+# Parts of the tools that the setup never runs: git's sign-in helper, large file
+# support, editors, Perl, GnuPG, SSH and Tcl/Tk; Zig's C and C++ libraries (it only
+# compiles free-standing MIPS code); CTest, CPack and pip.
+UNNEEDED_TOOLS = """
+git/usr/share
+git/usr/lib/perl5
+git/usr/lib/gnupg
+git/usr/lib/ssh
+git/usr/bin/*perl*
+git/usr/bin/vim*.exe
+git/usr/bin/ex.exe
+git/usr/bin/view.exe
+git/usr/bin/rview.exe
+git/usr/bin/rvim.exe
+git/usr/bin/gpg*.exe
+git/usr/bin/ssh*.exe
+git/usr/bin/scp.exe
+git/usr/bin/sftp.exe
+git/usr/bin/dirmngr*.exe
+git/etc/ssh
+git/ucrt64/bin/git-credential-manager*
+git/ucrt64/bin/git-lfs.exe
+git/ucrt64/bin/libSkiaSharp.dll
+git/ucrt64/bin/libHarfBuzzSharp.dll
+git/ucrt64/bin/av_libglesv2.dll
+git/ucrt64/bin/msalruntime*.dll
+git/ucrt64/libexec/git-core/libSkiaSharp.dll
+git/ucrt64/libexec/git-core/libHarfBuzzSharp.dll
+git/ucrt64/libexec/git-core/av_libglesv2.dll
+git/ucrt64/libexec/git-core/msalruntime*.dll
+git/ucrt64/bin/tcl*
+git/ucrt64/bin/tk*.dll
+git/ucrt64/bin/wish*
+git/ucrt64/libexec/git-core/tcl*.dll
+git/ucrt64/libexec/git-core/tk*.dll
+git/ucrt64/lib/tcl*
+git/ucrt64/lib/tk*
+git/ucrt64/share/git-gui
+git/ucrt64/bin/pdftotext.exe
+git/ucrt64/bin/antiword.exe
+git/ucrt64/bin/odt2txt.exe
+git/ucrt64/bin/docx*
+git/ucrt64/bin/WhoUses.exe
+zig/lib/libc
+zig/lib/libcxx
+zig/lib/libcxxabi
+zig/lib/libunwind
+zig/lib/tsan
+zig/lib/docs
+cmake/bin/ctest.exe
+cmake/bin/cpack.exe
+cmake/share/vim
+cmake/share/emacs
+cmake/share/bash-completion
+python/Lib/site-packages/pip
+python/Lib/site-packages/pip-*
+python/Lib/ensurepip
+python/Lib/pydoc_data
+python/Lib/venv
+python/include
+python/libs
+python/Scripts
+""".split()
+
+
+def leave_out(base, patterns):
+    for pattern in patterns:
+        found = list(base.glob(pattern))
+        if not found:
+            print(f"note: nothing to leave out for {pattern}")
+        for path in found:
+            if path.is_dir():
+                t64_windows.remove_tree(path)
+            elif path.exists():
+                path.chmod(0o700)
+                path.unlink()
+
+
+def size_of(folder):
+    files = [p for p in folder.rglob("*") if p.is_file()]
+    return f"{sum(p.stat().st_size for p in files) / 2**20:.0f} MB in {len(files)} files"
+
+
+def pack(folder):
+    """Put the sources and all tools but Python into two xz archives."""
+    tools, source = folder / "tools", folder / "source"
+    print(f"Unpacked: tools {size_of(tools)}, sources {size_of(source)}", flush=True)
+    packed = sorted(p.name for p in tools.iterdir() if p.name not in t64_windows.OPEN_TOOLS)
+
+    def clean(info):
+        if "__pycache__" in info.name.split("/"):
+            return None
+        info.uid = info.gid = 0
+        info.uname = info.gname = ""
+        return info
+
+    for archive, base, names in ((t64_windows.TOOLS_ARCHIVE, tools, packed),
+                                 (t64_windows.SOURCE_ARCHIVE, source, sorted(os.listdir(source)))):
+        print(f"Packing {archive}", flush=True)
+        with tarfile.open(folder / archive, "w:xz", preset=6) as tar:
+            for name in names:
+                tar.add(base / name, arcname=name, filter=clean)
+        print(f"{archive}: {(folder / archive).stat().st_size / 2**20:.0f} MB", flush=True)
+    with open(folder / t64_windows.TOOLS_ARCHIVE, "rb") as f:
+        (folder / "tools.id").write_text(hashlib.file_digest(f, "sha256").hexdigest()[:12])
+    for path in [tools / n for n in packed] + [source]:
+        t64_windows.remove_tree(path)
 
 
 def run(*cmd, **kwargs):
@@ -64,6 +195,9 @@ def zig(source, dest):
     copy(source / "zig.exe", dest / "zig.exe")
     shutil.copytree(source / "lib", dest / "lib")
     copy(source / "LICENSE", dest / "LICENSE")
+
+
+def check_zig(dest):
     test = WORK / "mips.c"
     test.write_text("int f(int a) { return a * 3; }\n")
     run(dest / "zig.exe", "clang", "-target", "mips", "-mips2", "-mabi=32", "-mno-abicalls",
@@ -98,8 +232,6 @@ def recompilers(dest):
 
 def check_tools(tools):
     """Every tool must start with only the release and Windows on PATH."""
-    sys.path.insert(0, str(EU / "launcher"))
-    import t64_windows
     env = t64_windows.tool_env(tools)
     for program in (r"python\python3.exe", r"git\cmd\git.exe", r"git\bin\bash.exe", r"llvm\bin\clang-cl.exe",
                     r"llvm\bin\lld-link.exe", r"llvm\bin\llvm-rc.exe", r"llvm\bin\llvm-lib.exe",
@@ -113,6 +245,8 @@ def check_tools(tools):
         print(f"{program}: {result.returncode} {output.splitlines()[0] if output else ''}")
         if result.returncode or not output:
             sys.exit(f"{program} does not run from the release folder.")
+    run(tools / "python" / "python.exe", "-c", "import splat, ipl3checksum, mapfile_parser, git", env=env)
+    check_zig(tools / "zig")
 
 
 def main():
@@ -134,6 +268,10 @@ def main():
 
     # The sources first: tools/patch_all.py below changes the checkout.
     run(sys.executable, EU / "launcher" / "Thermic64", "--make-folder", folder)
+    leave_out(folder / "source", UNNEEDED_SOURCE)
+    info = json.loads((folder / "submodules.json").read_text(encoding="utf-8"))
+    info["repos"] = [r for r in info["repos"] if (folder / "source" / r).is_dir()]
+    (folder / "submodules.json").write_text(json.dumps(info, indent=2), encoding="utf-8")
     tools = folder / "tools"
     licenses = folder / "licenses"
     program_files = Path(os.environ["ProgramFiles"])
@@ -152,6 +290,10 @@ def main():
     msvc_redist(tools / "redist")
     recompilers(tools / "recompiler")
 
+    leave_out(tools, UNNEEDED_TOOLS)
+    for section in ("filter.lfs", "credential"):  # their programs are left out
+        run(tools / "git" / "cmd" / "git.exe", "config", "--file", tools / "git" / "etc" / "gitconfig",
+            "--remove-section", section)
     check_tools(tools)
 
     run("clang-cl", "/nologo", "/O2", "/MT", "/DUNICODE", "/D_UNICODE", EU / "launcher" / "win_stub.c",
@@ -163,6 +305,7 @@ def main():
     copy(EU / "launcher" / "WINDOWS-TOOLS.txt", licenses / "WINDOWS-TOOLS.txt")
     for text, source in (("Python.txt", tools / "python" / "LICENSE.txt"),
                          ("Git.txt", tools / "git" / "LICENSE.txt"),
+                         ("Zig.txt", tools / "zig" / "LICENSE"),
                          ("N64Recomp.txt", REPO / "lib" / "N64ModernRuntime" / "N64Recomp" / "LICENSE")):
         if source.is_file():
             copy(source, licenses / text)
@@ -178,12 +321,14 @@ def main():
     if links:  # the setup copies the folder, which fails for players without administrator rights
         sys.exit(f"Symbolic links in the release folder: {links}")
 
+    pack(folder)
     archive = OUT / f"{name}.zip"
     archive.unlink(missing_ok=True)
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
         for path in sorted(folder.rglob("*")):
             if path.is_file() and "__pycache__" not in path.parts:
-                z.write(path, path.relative_to(folder).as_posix())
+                z.write(path, path.relative_to(folder).as_posix(),
+                        compress_type=zipfile.ZIP_STORED if path.suffix == ".xz" else None)
     size = archive.stat().st_size
     print(f"{archive} ({size / 2**20:.0f} MB)")
     if size >= 2 * 2**30:

@@ -204,6 +204,8 @@ Zwei Wege:
 | Zig für die MIPS-C-Patches | Das offizielle Windows-LLVM hat kein MIPS-Ziel |
 | xwin lädt C-Laufzeit und Windows SDK von Microsoft, erst nach Lizenz-Häkchen | Darf nicht mitgeliefert werden |
 | `subst`-Laufwerk beim Bauen, `portable.txt` neben der `.exe` | Leerzeichen/lange Pfade; Spielstände bleiben im Datenordner |
+| `tools.tar.xz`, `source.tar.xz`, Listen `UNNEEDED_*` in `make_release_windows.py` | Kleines Zip: gepackt, Unbenutztes weggelassen; nach dem Build wieder gelöscht |
+| `DEV_ONLY` in `eu/launcher/Thermic64` | Notizen und Doku (u. a. diese Datei) kommen in kein Release-Paket |
 | `eu/tools/ci/dummy_rom_test.py` | Kompletter Setup-Lauf mit Ersatz-ROM (Windows und Linux) |
 | `eu/CMakeLists.txt` Windows-Zweige, `eu/src/online_host.cpp` Winsock | |
 
