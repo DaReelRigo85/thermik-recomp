@@ -22,8 +22,8 @@ s32 freeplayOnTitleLoad(void);
 /* Returns 1 once if the pause menu asked for the selection screen. */
 s32 freeplayTakeReopen(void);
 
-/* Selection on the title screen: island, number of players, then vehicle and
- * pilot per player. Returns 1 after the flight has been set up (next state:
+/* Selection on the title screen: island, number of players (1, 2 or online),
+ * then vehicle and pilot per player. Returns 1 after the flight has been set up (next state:
  * GAME_STATE_TEST_SETUP), 0 on "back". */
 s32 freeplayRunSelectScreen(void);
 
@@ -42,6 +42,25 @@ void freeplayAfterTaskLoad(Unk80362690* arg0);
 void freeplayPlayerSetup(Unk80362690_Unk0* slot, s32 player);
 s32 freeplayStartsClose(void);
 void freeplaySplitReady(Unk80362690* arg0);
+
+/* Online: each machine flies one vehicle, player 0 is the host's and player 1
+ * the guest's. freeplayLocalPlayer is 0 without a connection. */
+#define FREE_PEER_OK     0
+#define FREE_PEER_CHANGE 1 /* the other player went back to the selection */
+#define FREE_PEER_LOST   2 /* connection gone */
+s32 freeplayOnline(void);
+s32 freeplayLocalPlayer(void);
+u32 freeplayFlightId(void);
+void freeplaySetRemoteFlying(s32 flying);
+/* Every frame of an online flight: keeps the room alive, returns FREE_PEER_*. */
+s32 freeplayCheckPeer(void);
+/* Ends the flight after FREE_PEER_CHANGE or _LOST. Returns the next state. */
+s32 freeplayPeerGone(Unk80362690* arg0, s32 reason);
+
+/* Online parts that live in splitscreen.c. */
+s32 splitRunOnlineLobbyScreen(void);
+void splitSetOnlineCollisionMode(s32 mode);
+s32 splitFreeOnlinePauseTick(Unk80362690* arg0);
 
 /* One frame of GAME_STATE_TEST_UPDATE with a single player. Returns the next
  * state. */

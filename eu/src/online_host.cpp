@@ -755,6 +755,9 @@ private:
             peer_connected_.store(false);
             has_remote_lobby_ = false;
             has_remote_state_ = false;
+            // The next peer numbers its events from the start again.
+            remote_events_.clear();
+            last_remote_event_seq_ = 0;
             if (static_cast<Role>(role_.load()) == Role::Host) {
                 state_.store(static_cast<uint32_t>(State::WaitingPeer));
             } else {

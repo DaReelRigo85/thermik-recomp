@@ -29,9 +29,10 @@ void pw64_player_reset(s32 player_idx);
 #define ONLINE_EVENT_RING_CLEAR  2
 #define ONLINE_EVENT_BALL_POP    3
 #define ONLINE_EVENT_TARGET_HIT  4
+#define ONLINE_EVENT_FREE_SELECT 5 /* a = number of the free flight that is left */
 
 typedef struct {
-    u32 phase;      /* 0=lobby, 1=pilot_ready, 2=launching, 3=in_flight, 4=results */
+    u32 phase;      /* 0=lobby, 1=pilot_ready, 2=launching, 3=in_flight, 4=results; 16..18 free play */
     u32 launchSeq;  /* incremented by Host each test start / retry */
     u32 pilot;      /* 0..5 */
     u32 veh;        /* 0..6 */
@@ -45,7 +46,8 @@ typedef struct {
     u32 seq;
     f32 simTime;
     u32 veh;
-    u32 flags;      /* bit0=finished, bit1=crashed, bit2=water, bit3=validPose */
+    u32 flags;      /* bit0=finished, bit1=crashed, bit2=water, bit3=validPose
+                     * free play: bit0=not flying, bits 8..31 = number of the flight */
     f32 pose[16];
     f32 vel[3];
     u32 status;

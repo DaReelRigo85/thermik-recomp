@@ -11,6 +11,8 @@
 #include <uv_geometry.h>
 #include <uv_graphics.h>
 #include <uv_math.h>
+#include <uv_memory.h>
+#include <uv_string.h>
 
 #include "app/birdman.h"
 #include "app/bonus.h"
@@ -88,6 +90,28 @@ void func_802CAA90(s32 objId);
 
 // Pages of the selection screen: the common settings, then one per player.
 #define FREE_PAGE_COMMON 0
+// Value of sSelPlayers for one player per machine, over the internet.
+#define FREE_SEL_ONLINE 3
+
+// Online the room of the competition mode is used. Both choose their own vehicle
+// and pilot, the host also island and what a crash does. The lobby words carry
+// the agreement, with phases that the competition does not use:
+//   PICK    choosing. Host: launchSeq = number of the flight it offers.
+//   READY   guest only: ready for the flight with number launchSeq.
+//   FLIGHT  flying flight number launchSeq. The host's words give the flight:
+//           cls = island, test = what a crash does, menuAction = the guest's
+//           pilot * 256 + vehicle, as the host starts it.
+#define FREE_PHASE_PICK   16
+#define FREE_PHASE_READY  17
+#define FREE_PHASE_FLIGHT 18
+// Frames the host keeps announcing the flight before it loads.
+#define FREE_LAUNCH_FRAMES 24
+
+enum FreeNote {
+    FREE_NOTE_NONE,
+    FREE_NOTE_LOST,
+    FREE_NOTE_CHANGE
+};
 
 s32 gFreePlayActive = 0;
 static s32 sReopen = 0;
@@ -99,6 +123,20 @@ static s32 sSelPilot[FREE_PLAYERS] = { 0, 2 };
 static s32 sSelPage = FREE_PAGE_COMMON;
 static s32 sSelRow = 0;
 static s32 sSelCrashContinue = 0; // 0: a hit restarts the flight
+
+// Online selection and flight.
+static s32 sOnline = 0;        // the running flight is shared over the internet
+static s32 sLocal = 0;         // this machine's player: 0 host, 1 guest
+static u32 sFreeSeq = 1;       // host: number of the next flight
+static u32 sFreeSeen = 0;      // guest: number the host offers
+static u32 sFlightId = 0;      // number of the running flight
+static u32 sLeftFlight = 0;    // number of the flight that was just left
+static s32 sReady = 0;         // guest: waits for the host's start
+static s32 sLaunchFrames = -1; // host: counts while the start is announced
+static s32 sRemoteFlying = 0;
+static s32 sNote = FREE_NOTE_NONE;
+static OnlineLobbyInfo sLobby; // what this machine sends during the flight
+static OnlineLobbyInfo sHostStart; // the flight both machines load
 
 // The running flight.
 static s32 sPlayers = 1;
@@ -199,13 +237,48 @@ u8 freeplayVehicle(s32 player) {
 }
 
 s32 freeplayFlying(s32 player) {
+    if (sOnline && player != sLocal) {
+        return sRemoteFlying;
+    }
     return sEndTime[player] < 0.0f;
+}
+
+s32 freeplayOnline(void) {
+    return sOnline;
+}
+
+s32 freeplayLocalPlayer(void) {
+    return sOnline ? sLocal : 0;
+}
+
+u32 freeplayFlightId(void) {
+    return sFlightId;
+}
+
+void freeplaySetRemoteFlying(s32 flying) {
+    sRemoteFlying = flying;
+}
+
+s32 freeplayCheckPeer(void) {
+    OnlineLobbyInfo rem;
+    u32 status = pw64_online_status();
+    s32 got = pw64_online_sync_lobby(&sLobby, &rem);
+
+    if ((status & 0xFu) == ONLINE_STATE_ERROR || ((status >> 24) & 1u) == 0) {
+        return FREE_PEER_LOST;
+    }
+    // The host is back at the selection: its message about that got lost.
+    if (got && sLocal == 1 && rem.phase == FREE_PHASE_PICK && rem.launchSeq > sFlightId) {
+        return FREE_PEER_CHANGE;
+    }
+    return FREE_PEER_OK;
 }
 
 s32 freeplayOnTitleLoad(void) {
     s32 wasActive = gFreePlayActive;
 
     gFreePlayActive = 0;
+    sOnline = 0;
     freeResetTimers();
     return wasActive;
 }
@@ -260,21 +333,30 @@ static s32 freeResolveTask(u16 map, u8 veh, u8* outCls, u8* outTest, u8* outTask
     return freeFindTask(map, *outTaskVehicle, outCls, outTest);
 }
 
-static s32 freeStartFlight(void) {
+static s32 freeCanFly(s32 island, u8 veh) {
+    u8 cls;
+    u8 test;
+    u8 taskVehicle;
+
+    return freeResolveTask(sIslandMaps[island], veh, &cls, &test, &taskVehicle);
+}
+
+// Sets up the flight of one or two players; the title menu then loads it.
+static s32 freeSetupFlight(s32 island, s32 players, const u8* veh, const u16* pilot) {
     Unk80362690_Unk0* slot = &D_80362690->unkC[0];
     s32 world = 0;
     s32 p;
 
     D_80362690->unk9C = 0;
-    for (p = 0; p < sSelPlayers; p++) {
-        sPlayerVehicle[p] = sVehicles[sSelVehicle[p]];
-        sPlayerPilot[p] = sPilots[sSelPilot[p]];
-        if (!freeResolveTask(sIslandMaps[sSelIsland], sPlayerVehicle[p], &sPlayerCls[p], &sPlayerTest[p],
+    for (p = 0; p < players; p++) {
+        sPlayerVehicle[p] = veh[p];
+        sPlayerPilot[p] = pilot[p];
+        if (!freeResolveTask(sIslandMaps[island], sPlayerVehicle[p], &sPlayerCls[p], &sPlayerTest[p],
                              &sPlayerTaskVehicle[p])) {
             return FALSE;
         }
     }
-    sPlayers = sSelPlayers;
+    sPlayers = players;
     // The island's weather, thermals and landing pads come from one flight
     // test: the first player's, except that a hang glider needs its thermals and
     // a sky diving test has little on the ground.
@@ -291,9 +373,71 @@ static s32 freeStartFlight(void) {
     slot->cls = sPlayerCls[world];
     slot->test = sPlayerTest[world];
     gFreePlayActive = 1;
-    pw64_set_split_enabled(sPlayers == 2);
+    sOnline = 0;
     // The title level is gone after this flight: have it loaded again.
     func_802EBBB8();
+    return TRUE;
+}
+
+// One or two players on this machine.
+static s32 freeStartFlight(void) {
+    u8 veh[FREE_PLAYERS];
+    u16 pilot[FREE_PLAYERS];
+    s32 p;
+
+    for (p = 0; p < FREE_PLAYERS; p++) {
+        veh[p] = sVehicles[sSelVehicle[p]];
+        pilot[p] = sPilots[sSelPilot[p]];
+    }
+    if (!freeSetupFlight(sSelIsland, sSelPlayers, veh, pilot)) {
+        return FALSE;
+    }
+    pw64_set_split_enabled(sPlayers == 2);
+    return TRUE;
+}
+
+static s32 freeKnownVehicle(u32 veh) {
+    s32 i;
+
+    for (i = 0; i < FREE_VEHICLES; i++) {
+        if (sVehicles[i] == veh) {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+// Both machines load the flight that sHostStart describes.
+static s32 freeStartOnline(void) {
+    u32 guestVeh = sHostStart.menuAction & 0xFFu;
+    u32 guestPilot = (sHostStart.menuAction >> 8) & 0xFFu;
+    u8 veh[FREE_PLAYERS];
+    u16 pilot[FREE_PLAYERS];
+
+    if (sHostStart.cls >= FREE_ISLANDS || !freeKnownVehicle(sHostStart.veh) || !freeKnownVehicle(guestVeh) ||
+        sHostStart.pilot >= FREE_PILOTS || guestPilot >= FREE_PILOTS) {
+        return FALSE;
+    }
+    veh[0] = (u8)sHostStart.veh;
+    veh[1] = (u8)guestVeh;
+    pilot[0] = (u16)sHostStart.pilot;
+    pilot[1] = (u16)guestPilot;
+    if (!freeSetupFlight((s32)sHostStart.cls, FREE_PLAYERS, veh, pilot)) {
+        return FALSE;
+    }
+    sOnline = 1;
+    sLocal = (pw64_online_mode() == ONLINE_ROLE_GUEST) ? 1 : 0;
+    sFlightId = sHostStart.launchSeq;
+    sLeftFlight = 0;
+    sRemoteFlying = 0;
+    sSelIsland = (s32)sHostStart.cls;
+    sSelCrashContinue = (sHostStart.test != 0);
+    pw64_set_split_enabled(0);
+    splitSetOnlineCollisionMode((s32)sHostStart.collMode);
+
+    sLobby = sHostStart;
+    sLobby.pilot = pilot[sLocal];
+    sLobby.veh = veh[sLocal];
     return TRUE;
 }
 
@@ -312,13 +456,179 @@ static s32 freePageRows(void) {
     return (sSelPage == FREE_PAGE_COMMON) ? 3 : 2;
 }
 
-static void freeDrawSelectScreen(s32 failed) {
+static s32 freeSelOnline(void) {
+    return sSelPlayers == FREE_SEL_ONLINE;
+}
+
+static s32 freeLastPage(void) {
+    return freeSelOnline() ? 1 : sSelPlayers;
+}
+
+// Whose vehicle and pilot the current page shows. Online it is always the first
+// entry: this machine's own choice.
+static s32 freePagePlayer(void) {
+    return freeSelOnline() ? 0 : sSelPage - 1;
+}
+
+// What this frame's exchange with the other machine showed.
+typedef struct {
+    s32 role;  // ONLINE_ROLE_*
+    s32 peer;  // 1: the other machine's lobby words are there
+    u32 status;
+    OnlineLobbyInfo rem;
+} FreeLink;
+
+static void freeSelectLink(FreeLink* link) {
+    OnlineLobbyInfo loc;
+
+    link->role = freeSelOnline() ? pw64_online_mode() : ONLINE_ROLE_OFFLINE;
+    link->peer = 0;
+    link->status = 0;
+    if (link->role == ONLINE_ROLE_OFFLINE) {
+        return;
+    }
+    link->status = pw64_online_status();
+    if ((link->status & 0xFu) == ONLINE_STATE_ERROR) {
+        pw64_online_disconnect();
+        link->role = ONLINE_ROLE_OFFLINE;
+        sNote = FREE_NOTE_LOST;
+        sSelPage = FREE_PAGE_COMMON;
+        sSelRow = 0;
+        sReady = 0;
+        sLaunchFrames = -1;
+        return;
+    }
+    if (sLaunchFrames >= 0) {
+        loc = sHostStart;
+    } else {
+        uvMemSet(&loc, 0, sizeof(loc));
+        if (link->role == ONLINE_ROLE_HOST) {
+            loc.phase = FREE_PHASE_PICK;
+            loc.launchSeq = sFreeSeq;
+        } else {
+            loc.phase = sReady ? FREE_PHASE_READY : FREE_PHASE_PICK;
+            loc.launchSeq = sReady ? sFreeSeen : 0;
+        }
+        loc.pilot = sPilots[sSelPilot[0]];
+        loc.veh = sVehicles[sSelVehicle[0]];
+        loc.cls = sSelIsland;
+        loc.test = sSelCrashContinue;
+        loc.collMode = pw64_split_collision_mode();
+    }
+    if (pw64_online_sync_lobby(&loc, &link->rem) && ((link->status >> 24) & 1u)) {
+        link->peer = 1;
+    }
+    if (link->peer && link->role == ONLINE_ROLE_GUEST && link->rem.phase == FREE_PHASE_PICK) {
+        sFreeSeen = link->rem.launchSeq;
+    }
+}
+
+static s32 freeGuestReady(const FreeLink* link) {
+    return link->peer && link->rem.phase == FREE_PHASE_READY && link->rem.launchSeq == sFreeSeq &&
+           freeKnownVehicle(link->rem.veh) && link->rem.pilot < FREE_PILOTS;
+}
+
+// The host's start: remember the flight and announce it for a moment.
+static s32 freeHostLaunch(const FreeLink* link) {
+    u8 own = sVehicles[sSelVehicle[0]];
+
+    if (!freeCanFly(sSelIsland, own) || !freeCanFly(sSelIsland, (u8)link->rem.veh)) {
+        return FALSE;
+    }
+    uvMemSet(&sHostStart, 0, sizeof(sHostStart));
+    sHostStart.phase = FREE_PHASE_FLIGHT;
+    sHostStart.launchSeq = sFreeSeq++;
+    sHostStart.pilot = sPilots[sSelPilot[0]];
+    sHostStart.veh = own;
+    sHostStart.cls = sSelIsland;
+    sHostStart.test = sSelCrashContinue;
+    sHostStart.collMode = pw64_split_collision_mode();
+    sHostStart.menuAction = (link->rem.pilot << 8) | link->rem.veh;
+    sLaunchFrames = 0;
+    return TRUE;
+}
+
+// The lines under the rows: who is there and what the other one does.
+static void freeDrawOnlineStatus(const FreeLink* link) {
+    char line[48];
+    char code[8];
+    const char* state = NULL;
+    u8 r = 0xFF;
+    u8 g = 0xE6;
+    u8 b = 0x50;
+
+    if (sNote != FREE_NOTE_NONE) {
+        const char* note = (sNote == FREE_NOTE_LOST)
+                               ? freeText("Connection lost", "Verbindung getrennt", "Connexion perdue")
+                               : freeText("The other player changes", "Mitspieler waehlt neu", "L'autre joueur change");
+
+        splitPrintBoldCentered(160, (sSelPage == FREE_PAGE_COMMON) ? 58 : 92, note, 0xFF, 0x80, 0x60, 0xFF);
+    }
+    if (link->role == ONLINE_ROLE_OFFLINE) {
+        return;
+    }
+    if (!link->peer) {
+        pw64_online_get_code(code);
+        uvSprintf(line, "Code %s", code);
+        if (sSelPage != FREE_PAGE_COMMON) {
+            splitPrintBoldCentered(160, 68, line, 0xFF, 0xFF, 0xFF, 0xFF);
+        }
+        state = freeText("Waiting for the other player", "Warte auf Mitspieler", "En attente de l'autre joueur");
+    } else if (link->rem.phase < FREE_PHASE_PICK) {
+        state = freeText("Other player is in competition", "Mitspieler ist im Wettkampf", "L'autre joueur est en course");
+        r = 0xFF, g = 0x55, b = 0x55;
+    } else if (link->role == ONLINE_ROLE_HOST) {
+        if (sLaunchFrames >= 0) {
+            state = freeText("Starting", "Start", "Depart");
+        } else if (freeGuestReady(link)) {
+            state = freeText("Other player is ready", "Mitspieler ist bereit", "L'autre joueur est pret");
+            r = 0x70, g = 0xFF, b = 0x90;
+        } else if (link->rem.phase == FREE_PHASE_FLIGHT) {
+            state = freeText("Other player is still flying", "Mitspieler fliegt noch", "L'autre joueur vole encore");
+        } else {
+            state = freeText("Other player is choosing", "Mitspieler waehlt noch", "L'autre joueur choisit");
+        }
+    } else {
+        if (sSelPage != FREE_PAGE_COMMON && sNote == FREE_NOTE_NONE && link->rem.cls < FREE_ISLANDS) {
+            splitPrintBoldCentered(160, 92, freeIslandName((s32)link->rem.cls), 0xFF, 0x80, 0xFF, 0xFF);
+        }
+        if (link->rem.phase == FREE_PHASE_FLIGHT) {
+            state = freeText("Host is still flying", "Gastgeber fliegt noch", "L'hote vole encore");
+        } else if (sReady) {
+            state = freeText("Ready. Waiting for host", "Bereit. Warte auf Gastgeber", "Pret. Attente de l'hote");
+            r = 0x70, g = 0xFF, b = 0x90;
+        } else {
+            state = freeText("Host is choosing", "Gastgeber waehlt", "L'hote choisit");
+        }
+    }
+    splitPrintBoldCentered(160, (sSelPage == FREE_PAGE_COMMON) ? 42 : 44, state, r, g, b, 0xFF);
+}
+
+static const char* freeKeys(const FreeLink* link) {
+    if (sSelPage == FREE_PAGE_COMMON) {
+        if (link->role != ONLINE_ROLE_OFFLINE) {
+            return freeText("A Next   B Disconnect", "A Weiter   B Trennen", "A Suite   B Couper");
+        }
+        return freeText("A Next   B Back", "A Weiter   B Titel", "A Suite   B Retour");
+    }
+    if (link->role == ONLINE_ROLE_GUEST) {
+        if (sReady) {
+            return freeText("B Not ready", "B Nicht bereit", "B Pas pret");
+        }
+        return freeText("A Ready   B Disconnect", "A Bereit   B Trennen", "A Pret   B Couper");
+    }
+    if (sSelPage < freeLastPage()) {
+        return freeText("A Next   B Back", "A Weiter   B Zurueck", "A Suite   B Retour");
+    }
+    return freeText("A Start   B Back", "A Start   B Zurueck", "A Depart   B Retour");
+}
+
+static void freeDrawSelectScreen(const FreeLink* link, s32 failed) {
     Camera* camera = D_80362690->unkC[D_80362690->unk9C].unk70;
     const char* values[FREE_MAX_ROWS];
     const char* labels[FREE_MAX_ROWS];
     const char* title = freeText("FREE PLAY", "FREIES SPIEL", "VOL LIBRE");
-    const char* keys;
-    s32 player = sSelPage - 1;
+    s32 player = freePagePlayer();
     s32 rows = freePageRows();
     u8 tr = 0x00;
     u8 tg = 0xFF;
@@ -329,23 +639,27 @@ static void freeDrawSelectScreen(s32 failed) {
         labels[1] = freeText("Players", "Spieler", "Joueurs");
         labels[2] = freeText("On crash", "Bei Absturz", "En cas de choc");
         values[0] = freeIslandName(sSelIsland);
-        values[1] = (sSelPlayers == 2) ? "2" : "1";
+        values[1] = freeSelOnline() ? "Online" : ((sSelPlayers == 2) ? "2" : "1");
         values[2] = sSelCrashContinue ? freeText("Fly on", "Weiterfliegen", "Continuer")
                                       : freeText("Restart", "Neustart", "Recommencer");
-        keys = freeText("A Next   B Back", "A Weiter   B Titel", "A Suite   B Retour");
     } else {
         labels[0] = freeText("Vehicle", "Fahrzeug", "Engin");
         labels[1] = freeText("Pilot", "Pilot", "Pilote");
         values[0] = freeVehicleName(sVehicles[sSelVehicle[player]]);
         values[1] = splitPilotName(sPilots[sSelPilot[player]]);
-        if (sSelPlayers == 2) {
+        if (freeSelOnline()) {
+            s32 host = (link->role != ONLINE_ROLE_GUEST);
+
+            title = host ? freeText("ONLINE HOST", "ONLINE GASTGEBER", "EN LIGNE HOTE")
+                         : freeText("ONLINE GUEST", "ONLINE GAST", "EN LIGNE INVITE");
+            tr = host ? 0xFF : 0x00;
+            tg = host ? 0x55 : 0xFF;
+        } else if (sSelPlayers == 2) {
             title = (player == 0) ? freeText("PLAYER 1", "SPIELER 1", "JOUEUR 1")
                                   : freeText("PLAYER 2", "SPIELER 2", "JOUEUR 2");
             tr = (player == 0) ? 0xFF : 0x00;
             tg = (player == 0) ? 0x55 : 0xFF;
         }
-        keys = (sSelPage < sSelPlayers) ? freeText("A Next   B Back", "A Weiter   B Zurueck", "A Suite   B Retour")
-                                        : freeText("A Start   B Back", "A Start   B Zurueck", "A Depart   B Retour");
     }
 
     uvGfxBegin();
@@ -379,40 +693,119 @@ static void freeDrawSelectScreen(s32 failed) {
         splitPrintBoldCentered(160, y0 + 2, values[row], 0xFF, (row == sSelRow) ? 0xE6 : 0xFF,
                                (row == sSelRow) ? 0x50 : 0xFF, 0xFF);
     }
+    freeDrawOnlineStatus(link);
     if (failed) {
         splitPrintBoldCentered(160, 15, freeText("Not available", "Nicht verfuegbar", "Indisponible"), 0xFF, 0x55,
                                0x55, 0xFF);
     } else {
-        splitPrintBoldCentered(160, 15, keys, 0xFF, 0xE6, 0x50, 0xFF);
+        splitPrintBoldCentered(160, 15, freeKeys(link), 0xFF, 0xE6, 0x50, 0xFF);
     }
     uvFontGenDlist();
     uvGfxEnd();
 }
 
 static void freeChangeValue(s32 step) {
-    s32 player = sSelPage - 1;
+    s32 player = freePagePlayer();
 
     if (sSelPage == FREE_PAGE_COMMON) {
         if (sSelRow == 0) {
             sSelIsland = (sSelIsland + step + FREE_ISLANDS) % FREE_ISLANDS;
         } else if (sSelRow == 1) {
-            sSelPlayers = (sSelPlayers == 1) ? 2 : 1;
+            sSelPlayers = ((sSelPlayers - 1 + step + FREE_SEL_ONLINE) % FREE_SEL_ONLINE) + 1;
         } else {
             sSelCrashContinue ^= 1;
         }
     } else if (sSelRow == 0) {
         sSelVehicle[player] = (sSelVehicle[player] + step + FREE_VEHICLES) % FREE_VEHICLES;
+        sReady = 0;
     } else {
         sSelPilot[player] = (sSelPilot[player] + step + FREE_PILOTS) % FREE_PILOTS;
+        sReady = 0;
     }
+}
+
+// A on the last page, or on the way there. Returns TRUE when a flight on this
+// machine has been set up.
+static s32 freeConfirm(const FreeLink* link, s32* failed) {
+    if (freeSelOnline()) {
+        if (link->role == ONLINE_ROLE_OFFLINE) {
+            sndPlaySfx(SFX_UI_CONFIRM);
+            if (splitRunOnlineLobbyScreen() != ONLINE_ROLE_OFFLINE) {
+                sSelPage = 1;
+                sSelRow = 0;
+                sReady = 0;
+                sFreeSeen = 0;
+                sLeftFlight = 0;
+            }
+        } else if (sSelPage == FREE_PAGE_COMMON) {
+            sndPlaySfx(SFX_UI_CONFIRM);
+            sSelPage = 1;
+            sSelRow = 0;
+        } else if (link->role == ONLINE_ROLE_GUEST) {
+            sndPlaySfx(SFX_UI_CONFIRM);
+            sReady = 1;
+        } else if (freeGuestReady(link)) {
+            sndPlaySfx(SFX_UI_CONFIRM);
+            if (!freeHostLaunch(link)) {
+                *failed = 1;
+            }
+        } else {
+            sndPlaySfx(SFX_UI_CANCEL);
+        }
+        return FALSE;
+    }
+    sndPlaySfx(SFX_UI_CONFIRM);
+    if (sSelPage < freeLastPage()) {
+        sSelPage++;
+        sSelRow = 0;
+        return FALSE;
+    }
+    if (freeStartFlight()) {
+        return TRUE;
+    }
+    *failed = 1;
+    return FALSE;
+}
+
+// B. Returns TRUE to leave for the title menu.
+static s32 freeBack(const FreeLink* link) {
+    sndPlaySfx(SFX_UI_CANCEL);
+    if (link->role == ONLINE_ROLE_GUEST) {
+        if (sReady) {
+            sReady = 0;
+            return FALSE;
+        }
+        pw64_online_disconnect();
+        sSelPage = FREE_PAGE_COMMON;
+    } else if (sSelPage != FREE_PAGE_COMMON) {
+        sSelPage--;
+    } else if (link->role == ONLINE_ROLE_HOST) {
+        pw64_online_disconnect();
+    } else {
+        return TRUE;
+    }
+    sSelRow = 0;
+    return FALSE;
 }
 
 s32 freeplayRunSelectScreen(void) {
     s32 stickLock = 1;
     s32 failed = 0;
+    s32 frame = 0;
+    FreeLink link;
 
     sSelPage = FREE_PAGE_COMMON;
     sSelRow = 0;
+    sReady = 0;
+    sFreeSeen = 0;
+    sLaunchFrames = -1;
+    if (pw64_online_mode() != ONLINE_ROLE_OFFLINE) {
+        sSelPlayers = FREE_SEL_ONLINE;
+        // The guest has nothing to set on the first page.
+        if (pw64_online_mode() == ONLINE_ROLE_GUEST) {
+            sSelPage = 1;
+        }
+    }
     while (TRUE) {
         f32 sx;
         f32 sy;
@@ -432,6 +825,41 @@ s32 freeplayRunSelectScreen(void) {
             stickLock = 0;
         }
 
+        freeSelectLink(&link);
+        frame++;
+        if (link.peer) {
+            // The other machine still flies the flight that was left here.
+            if (sLeftFlight != 0 && link.rem.phase == FREE_PHASE_FLIGHT && link.rem.launchSeq == sLeftFlight &&
+                (frame % 30) == 0) {
+                pw64_online_send_event(ONLINE_EVENT_FREE_SELECT, sLeftFlight, 0);
+            }
+            if (link.role == ONLINE_ROLE_GUEST && sReady && sFreeSeen != 0 &&
+                link.rem.phase == FREE_PHASE_FLIGHT && link.rem.launchSeq == sFreeSeen) {
+                sHostStart = link.rem;
+                if (freeStartOnline()) {
+                    pw64_online_sync_lobby(&sLobby, &link.rem);
+                    sndPlaySfx(SFX_UI_TEST_START);
+                    return TRUE;
+                }
+                sReady = 0;
+                failed = 1;
+            }
+        }
+        if (sLaunchFrames >= 0) {
+            if (++sLaunchFrames >= FREE_LAUNCH_FRAMES) {
+                sLaunchFrames = -1;
+                if (freeStartOnline()) {
+                    return TRUE;
+                }
+                failed = 1;
+            }
+            freeDrawSelectScreen(&link, failed);
+            continue;
+        }
+        if (press != 0) {
+            sNote = FREE_NOTE_NONE;
+        }
+
         // The D-pad may be bound to the stick as well: one press is one step.
         if ((press & U_JPAD) || (sy > 0.55f && !stickLock)) {
             sSelRow = (sSelRow + freePageRows() - 1) % freePageRows();
@@ -448,32 +876,32 @@ s32 freeplayRunSelectScreen(void) {
             step = -1;
             stickLock = 1;
         } else if (press & (A_BUTTON | START_BUTTON)) {
-            sndPlaySfx(SFX_UI_CONFIRM);
-            if (sSelPage < sSelPlayers) {
-                sSelPage++;
-                sSelRow = 0;
-            } else if (freeStartFlight()) {
+            if (freeConfirm(&link, &failed)) {
                 return TRUE;
-            } else {
-                failed = 1;
             }
+            stickLock = 1;
+            // The connection may just have been made.
+            freeSelectLink(&link);
         } else if (press & B_BUTTON) {
-            sndPlaySfx(SFX_UI_CANCEL);
-            if (sSelPage == FREE_PAGE_COMMON) {
+            failed = 0;
+            if (freeBack(&link)) {
                 return FALSE;
             }
-            sSelPage--;
-            sSelRow = 0;
-            failed = 0;
+            freeSelectLink(&link);
         }
 
         if (step != 0) {
             failed = 0;
-            sndPlaySfx(SFX_UI_MOVE_CHIME);
-            freeChangeValue(step);
+            // While a room is open the number of players stays.
+            if (sSelPage == FREE_PAGE_COMMON && sSelRow == 1 && link.role != ONLINE_ROLE_OFFLINE) {
+                sndPlaySfx(SFX_UI_CANCEL);
+            } else {
+                sndPlaySfx(SFX_UI_MOVE_CHIME);
+                freeChangeValue(step);
+            }
         }
 
-        freeDrawSelectScreen(failed);
+        freeDrawSelectScreen(&link, failed);
     }
 }
 
@@ -576,7 +1004,7 @@ void freeplaySplitReady(Unk80362690* arg0) {
         freeCopy(&sKeptCamera[p], slot->unk70, sizeof(Camera));
         pw64_player_keep(p);
     }
-    pw64_player_switch(0);
+    pw64_player_switch(freeplayLocalPlayer());
 }
 
 static void freeDropSmoke(s16* smokeId, s16 none) {
@@ -687,6 +1115,10 @@ static s32 freeLeave(Unk80362690* arg0, s32 reopen) {
     func_8032D51C(0);
     func_802ECE94(arg0);
     pw64_set_split_enabled(0);
+    if (sOnline) {
+        sLeftFlight = sFlightId;
+        sOnline = 0;
+    }
     sReopen = reopen;
     // Title menu at once, without the intro flight.
     func_80344258(0);
@@ -892,7 +1324,9 @@ enum FreePauseChoice {
 static s32 sPauseIds[FREE_PAUSE_ITEMS] = { 0x21, 0x21, 0x21, 0x21, 0x21 }; // replaced below
 static s16 sPauseText[FREE_PAUSE_ITEMS][20];
 
-static s32 freePauseMenu(Unk80362690* arg0) {
+// Online *peer is set when the other machine ends the flight while this one is
+// paused.
+static s32 freePauseMenu(Unk80362690* arg0, s32* peer) {
     Camera* camera = D_80362690->unkC[D_80362690->unk9C].unk70;
     HUDState* hud = hudGetState();
     u8 renderFlags = hud->renderFlags;
@@ -914,6 +1348,14 @@ static s32 freePauseMenu(Unk80362690* arg0) {
     menuUtilSetButtonMode(1);
     do {
         uvGfxSetFrameTime(0.000001f);
+        if (sOnline) {
+            // The flight goes on at the other end: stay in touch.
+            *peer = splitFreeOnlinePauseTick(arg0);
+            if (*peer != FREE_PEER_OK) {
+                choice = -1;
+                break;
+            }
+        }
         choice = menuCheckInputs();
         while (choice != -2 && demoButtonCheck(arg0->unk9C, A_BUTTON) != 0) {
             demo_80323020();
@@ -975,13 +1417,30 @@ static void freeHoldGyros(Unk80362690* arg0, s32 hold) {
         func_802F50CC(gyro);
     }
     if (sPlayers > 1) {
-        pw64_player_switch(0);
+        pw64_player_switch(freeplayLocalPlayer());
     }
 }
 
-// Pause during flight, opened by player 1. Returns the next state.
+s32 freeplayPeerGone(Unk80362690* arg0, s32 reason) {
+    if (reason == FREE_PEER_LOST) {
+        sNote = FREE_NOTE_LOST;
+        // The host keeps its room open for the next guest.
+        if (pw64_online_mode() == ONLINE_ROLE_GUEST) {
+            pw64_online_disconnect();
+        }
+    } else {
+        sNote = FREE_NOTE_CHANGE;
+    }
+    sndPlaySfx(SFX_UI_CANCEL);
+    return freeLeave(arg0, 1);
+}
+
+// Pause during flight, opened by player 1 (online: by this machine's player;
+// the other one flies on). Returns the next state.
 s32 freeplayPause(Unk80362690* arg0) {
     s32 gameState = GAME_STATE_TEST_UPDATE;
+    s32 peer = FREE_PEER_OK;
+    s32 restartOwn = FALSE;
     f32 gameTime;
     s32 choice;
 
@@ -990,7 +1449,7 @@ s32 freeplayPause(Unk80362690* arg0) {
     gameTime = D_8034F850;
     sndSetMusicState(MUS_STATE_PAUSE_MENU);
 
-    choice = freePauseMenu(arg0);
+    choice = freePauseMenu(arg0, &peer);
     switch (choice) {
     case FREE_PAUSE_MAP:
         uvEventPost(0x17, 0);
@@ -998,12 +1457,22 @@ s32 freeplayPause(Unk80362690* arg0) {
         uvEventPost(0x18, 0);
         break;
     case FREE_PAUSE_RESTART:
-        gameState = freeRestart(arg0);
+        if (sOnline) {
+            restartOwn = TRUE;
+        } else {
+            gameState = freeRestart(arg0);
+        }
         break;
     case FREE_PAUSE_SELECT:
+        if (sOnline) {
+            pw64_online_send_event(ONLINE_EVENT_FREE_SELECT, sFlightId, 0);
+        }
         gameState = freeLeave(arg0, 1);
         break;
     case FREE_PAUSE_QUIT:
+        if (sOnline) {
+            pw64_online_disconnect();
+        }
         gameState = freeLeave(arg0, 0);
         break;
     }
@@ -1013,14 +1482,21 @@ s32 freeplayPause(Unk80362690* arg0) {
     // The vehicles are gone after a restart or after leaving.
     if (gameState == GAME_STATE_TEST_UPDATE) {
         freeHoldGyros(arg0, FALSE);
+        if (peer != FREE_PEER_OK) {
+            return freeplayPeerGone(arg0, peer);
+        }
+        if (restartOwn) {
+            freeplayPlayerRestart(arg0, sLocal);
+        }
     }
     return gameState;
 }
 
 s32 freeplayWantsPause(Unk80362690* arg0) {
     Unk80362690_Unk0* slot = &arg0->unkC[arg0->unk9C];
+    s32 player = freeplayLocalPlayer();
 
-    return sEndTime[0] < 0.0f && sHitTime[0] < 0.0f && (demoButtonPress(arg0->unk9C, START_BUTTON) != 0) &&
+    return sEndTime[player] < 0.0f && sHitTime[player] < 0.0f && (demoButtonPress(arg0->unk9C, START_BUTTON) != 0) &&
            (demoButtonCheck(arg0->unk9C, A_BUTTON) == 0) && (slot->unkA != 3) && (slot->unkA != 4);
 }
 

@@ -591,6 +591,10 @@ static void splitResetStats(u8 veh, u8 cls, u8 test) {
     sSplitResultsPending = 0;
 }
 
+void splitSetOnlineCollisionMode(s32 mode) {
+    sOnlineCollMode = mode;
+}
+
 static void splitSyncOnlineLaunch(Unk80362690_Unk0* slot) {
     OnlineLobbyInfo loc;
     OnlineLobbyInfo rem;
@@ -688,7 +692,8 @@ RECOMP_PATCH s32 gameUpdateStateTestSetup(Unk80362690* arg0) {
         u8 veh2 = temp_s0->veh; // free play: the players choose their own
 
         splitEnsurePilots(temp_s0->pilot);
-        if (onlineRole != ONLINE_ROLE_OFFLINE) {
+        // Free play has agreed on everything in its selection screen.
+        if (onlineRole != ONLINE_ROLE_OFFLINE && !gFreePlayActive) {
             splitSyncOnlineLaunch(temp_s0);
         }
         if (gFreePlayActive) {
@@ -845,7 +850,6 @@ RECOMP_PATCH s32 gameUpdateStateTestSetup(Unk80362690* arg0) {
 
         if (onlineRole != ONLINE_ROLE_OFFLINE) {
             sOnlineLocalPlayer = (onlineRole == ONLINE_ROLE_HOST) ? 0 : 1;
-            sOnlineStateSeq = 0;
             gOnlineActive = 1;
             gSplitActive = 1;
             gSplitRenderPlayer = -1;
@@ -873,6 +877,9 @@ RECOMP_PATCH s32 gameUpdateStateTestSetup(Unk80362690* arg0) {
         uvEventPost(0xB, 0);
         if (gFreePlayActive) {
             freeplaySplitReady(arg0);
+            if (gOnlineActive) {
+                sSplitCollCooldown = 2.0f; // also swallows events of an earlier flight
+            }
         }
         return GAME_STATE_TEST_UPDATE;
     }
@@ -1326,14 +1333,32 @@ static s32 splitGetVehiclePose(Unk80362690_Unk0* slot, Mtx4F* outPose) {
     }
 }
 
-static void splitOnlineSendLocalState(Unk80362690* arg0, s32 localP) {
-    OnlineStatePacket pkt;
-    Unk80362690_Unk0* slot;
+// Pose and velocity of the vehicle in a state packet.
+static void splitOnlineFillPose(Unk80362690_Unk0* slot, OnlineStatePacket* pkt) {
     Mtx4F pose;
     Vec3F pos, vel;
     f32 rad, mk;
     s32 coll, realm;
     s32 r, c;
+
+    if (splitGetVehiclePose(slot, &pose)) {
+        pkt->flags |= 8u;
+        for (r = 0; r < 4; r++) {
+            for (c = 0; c < 4; c++) {
+                pkt->pose[r * 4 + c] = pose.m[r][c];
+            }
+        }
+    }
+    if (splitReadPlayerPhys(slot, &pos, &vel, &rad, &mk, &coll, &realm)) {
+        pkt->vel[0] = vel.x;
+        pkt->vel[1] = vel.y;
+        pkt->vel[2] = vel.z;
+    }
+}
+
+static void splitOnlineSendLocalState(Unk80362690* arg0, s32 localP) {
+    OnlineStatePacket pkt;
+    Unk80362690_Unk0* slot;
 
     uvMemSet(&pkt, 0, sizeof(pkt));
     pw64_player_switch(localP);
@@ -1343,6 +1368,7 @@ static void splitOnlineSendLocalState(Unk80362690* arg0, s32 localP) {
     pkt.simTime = D_8034F850;
     pkt.veh = slot->veh;
     pkt.flags = 0;
+    splitOnlineFillPose(slot, &pkt);
     if (sPlayerDone[localP]) {
         pkt.flags |= 1u;
     }
@@ -1352,20 +1378,6 @@ static void splitOnlineSendLocalState(Unk80362690* arg0, s32 localP) {
     if (sSplitStats[localP].status == SPLIT_STATUS_WATER) {
         pkt.flags |= 4u;
     }
-    if (splitGetVehiclePose(slot, &pose)) {
-        pkt.flags |= 8u;
-        for (r = 0; r < 4; r++) {
-            for (c = 0; c < 4; c++) {
-                pkt.pose[r * 4 + c] = pose.m[r][c];
-            }
-        }
-    }
-    if (splitReadPlayerPhys(slot, &pos, &vel, &rad, &mk, &coll, &realm)) {
-        pkt.vel[0] = vel.x;
-        pkt.vel[1] = vel.y;
-        pkt.vel[2] = vel.z;
-    }
-
     pkt.status       = sSplitStats[localP].status;
     pkt.ringsCleared = sSplitStats[localP].ringsCleared;
     pkt.ballsPopped  = sSplitStats[localP].ballsPopped;
@@ -1391,12 +1403,40 @@ static void splitOnlineSendLocalState(Unk80362690* arg0, s32 localP) {
     pw64_online_send_state(&pkt);
 }
 
-static void splitOnlineApplyRemoteState(Unk80362690* arg0, s32 remoteP) {
-    OnlineStatePacket rem;
+// Moves the other machine's vehicle to where its state packet says.
+static void splitOnlineApplyRemotePose(Unk80362690* arg0, s32 remoteP, const OnlineStatePacket* rem) {
     Unk80362690_Unk0* slot;
     Mtx4F pose;
     Vec3F newPos;
     s32 r, c;
+
+    if ((rem->flags & 8u) == 0u) {
+        return;
+    }
+
+    for (r = 0; r < 4; r++) {
+        for (c = 0; c < 4; c++) {
+            pose.m[r][c] = rem->pose[r * 4 + c];
+        }
+    }
+    if (pose.m[3][3] < 0.5f || pose.m[3][3] > 1.5f) {
+        return;
+    }
+    newPos.x = pose.m[3][0];
+    newPos.y = pose.m[3][1];
+    newPos.z = pose.m[3][2];
+
+    pw64_player_switch(remoteP);
+    slot = &arg0->unkC[0];
+    func_802EDDEC(&pose);
+    uvMat4Copy(&slot->unk2C, &pose);
+    sSplitPlayerPos[remoteP] = newPos;
+    sSplitPlayerValid[remoteP] = 1;
+    func_8033F6F8(&slot->unk2C, &slot->unk2C);
+}
+
+static void splitOnlineApplyRemoteState(Unk80362690* arg0, s32 remoteP) {
+    OnlineStatePacket rem;
 
     if (!pw64_online_recv_state(&rem)) {
         return;
@@ -1429,29 +1469,7 @@ static void splitOnlineApplyRemoteState(Unk80362690* arg0, s32 remoteP) {
         sSplitStats[remoteP].finished = 1;
     }
 
-    if ((rem.flags & 8u) == 0u) {
-        return;
-    }
-
-    for (r = 0; r < 4; r++) {
-        for (c = 0; c < 4; c++) {
-            pose.m[r][c] = rem.pose[r * 4 + c];
-        }
-    }
-    if (pose.m[3][3] < 0.5f || pose.m[3][3] > 1.5f) {
-        return;
-    }
-    newPos.x = pose.m[3][0];
-    newPos.y = pose.m[3][1];
-    newPos.z = pose.m[3][2];
-
-    pw64_player_switch(remoteP);
-    slot = &arg0->unkC[0];
-    func_802EDDEC(&pose);
-    uvMat4Copy(&slot->unk2C, &pose);
-    sSplitPlayerPos[remoteP] = newPos;
-    sSplitPlayerValid[remoteP] = 1;
-    func_8033F6F8(&slot->unk2C, &slot->unk2C);
+    splitOnlineApplyRemotePose(arg0, remoteP, &rem);
 }
 
 static void splitUpdatePlayersAndCollision(Unk80362690* arg0) {
@@ -1740,12 +1758,169 @@ static void splitRenderBothViews(Unk80362690* arg0) {
     func_80313D74();
 }
 
+// The other machine reports a collision between the two vehicles.
+static void splitOnlineRemoteCollision(Unk80362690* arg0, s32 localP, u32 mode) {
+    Vec3F posL, velL;
+    f32 radL, mkL;
+    s32 collL, realmL;
+    s32 trigCrash = (mode == SPLIT_COLLISION_CRASH);
+
+    if (sSplitCollCooldown > 0.0f) {
+        return;
+    }
+    pw64_player_switch(localP);
+    if (splitReadPlayerPhys(&arg0->unkC[0], &posL, &velL, &radL, &mkL, &collL, &realmL)) {
+        velL.z += trigCrash ? -10.0f : 6.0f;
+        splitApplyPlayerCollision(&arg0->unkC[0], &posL, &velL, trigCrash, (localP == 0) ? -1.0f : 1.0f);
+        sSplitCollCooldown = trigCrash ? 1.0f : 0.35f;
+        sndPlaySfx(trigCrash ? SFX_CRASH_LANDING_REVEAL : SFX_GYRO_MISSILE_HIT);
+    }
+}
+
+// Online: only this machine's view, on the full screen.
+static void splitRenderLocalView(Unk80362690* arg0, s32 localP) {
+    Gfx* savedHead;
+    Gfx* subDL;
+
+    uvGfxBegin();
+    subDL = sSplitDL[gGfxFbIndex];
+    gSPDisplayList(gGfxDisplayListHead++, subDL);
+    savedHead = gGfxDisplayListHead;
+    gGfxDisplayListHead = subDL;
+
+    pw64_player_switch(localP);
+    gSplitRenderPlayer = -1;
+    func_8034B624(arg0->unkC[0].unk70);
+
+    gSPEndDisplayList(gGfxDisplayListHead++);
+    gGfxDisplayListHead = savedHead;
+    uvGfxEnd();
+
+    pw64_player_switch(localP);
+    func_80313D74();
+}
+
+// Free play online: only the pose matters, no stats.
+static void splitFreeSendState(Unk80362690* arg0, s32 localP, s32 flying) {
+    OnlineStatePacket pkt;
+    Unk80362690_Unk0* slot;
+
+    uvMemSet(&pkt, 0, sizeof(pkt));
+    pw64_player_switch(localP);
+    slot = &arg0->unkC[0];
+    pkt.seq = ++sOnlineStateSeq;
+    pkt.simTime = D_8034F850;
+    pkt.veh = slot->veh;
+    pkt.flags = (freeplayFlightId() << 8) | (flying ? 0u : 1u);
+    splitOnlineFillPose(slot, &pkt);
+    pw64_online_send_state(&pkt);
+}
+
+static void splitFreeApplyRemote(Unk80362690* arg0, s32 remoteP) {
+    OnlineStatePacket rem;
+    s32 flying;
+
+    // Nothing, or still the state of an earlier flight: the other one loads.
+    if (!pw64_online_recv_state(&rem) || (rem.flags >> 8) != (freeplayFlightId() & 0xFFFFFFu) ||
+        rem.veh != freeplayVehicle(remoteP)) {
+        freeplaySetRemoteFlying(FALSE);
+        return;
+    }
+    flying = ((rem.flags & 1u) == 0u);
+    // Back in the air, at the start or after a pause: no collision at once.
+    if (flying && !freeplayFlying(remoteP) && sSplitCollCooldown < 2.0f) {
+        sSplitCollCooldown = 2.0f;
+    }
+    freeplaySetRemoteFlying(flying);
+    splitOnlineApplyRemotePose(arg0, remoteP, &rem);
+}
+
+// Returns TRUE when the other player went back to the selection.
+static s32 splitFreeOnlineEvents(Unk80362690* arg0, s32 localP, s32 collide) {
+    u32 ev[3];
+    s32 change = FALSE;
+
+    while (pw64_online_poll_event(ev)) {
+        if (ev[0] == ONLINE_EVENT_COLLISION && collide) {
+            splitOnlineRemoteCollision(arg0, localP, ev[1]);
+        } else if (ev[0] == ONLINE_EVENT_FREE_SELECT && ev[1] == freeplayFlightId()) {
+            change = TRUE;
+        }
+    }
+    return change;
+}
+
+s32 splitFreeOnlinePauseTick(Unk80362690* arg0) {
+    s32 localP = freeplayLocalPlayer();
+    s32 peer = freeplayCheckPeer();
+
+    if (splitFreeOnlineEvents(arg0, localP, FALSE) && peer == FREE_PEER_OK) {
+        peer = FREE_PEER_CHANGE;
+    }
+    splitFreeSendState(arg0, localP, FALSE);
+    pw64_player_switch(localP);
+    return peer;
+}
+
+// One frame of free play over the internet: this machine flies its own vehicle,
+// the other one is placed where its packets say.
+static s32 splitFreeOnlineUpdate(Unk80362690* arg0) {
+    s32 localP = freeplayLocalPlayer();
+    s32 remoteP = 1 - localP;
+    Unk80362690_Unk0* slot;
+    s32 peer;
+
+    pw64_player_switch(localP);
+    demoLogInput();
+    uvEventPost(0xE, 0);
+
+    proxAnimUpdate();
+    level_8030BD20();
+    env_802E15F0();
+    func_802F89A0((localP == 1) ? &sP2Camera : D_80362E88);
+    windObjFrameUpdate();
+
+    slot = &arg0->unkC[0];
+    if (freeplayPlayerFrame(arg0, slot, localP)) {
+        freeplayPlayerRestart(arg0, localP);
+        freeplayPlayerFrame(arg0, slot, localP);
+        sSplitCollCooldown = 2.0f;
+    }
+    func_8033F6F8(&slot->unk2C, &slot->unk2C);
+
+    peer = freeplayCheckPeer();
+    if (splitFreeOnlineEvents(arg0, localP, TRUE) && peer == FREE_PEER_OK) {
+        peer = FREE_PEER_CHANGE;
+    }
+    splitFreeApplyRemote(arg0, remoteP);
+    splitUpdatePlayersAndCollision(arg0);
+    uvEventPost(0x16, 0);
+
+    pw64_player_switch(localP);
+    slot = &arg0->unkC[0];
+    taskFrameUpdate(&slot->unk2C, slot->unk20);
+    splitFreeSendState(arg0, localP, freeplayFlying(localP));
+    splitRenderLocalView(arg0, localP);
+
+    if (peer != FREE_PEER_OK) {
+        return freeplayPeerGone(arg0, peer);
+    }
+    if (freeplayWantsPause(arg0)) {
+        return freeplayPause(arg0);
+    }
+    return GAME_STATE_TEST_UPDATE;
+}
+
 // One frame of free play with two players on this machine. Each of them flies,
 // lands or crashes and starts again on their own.
 static s32 splitFreeUpdate(Unk80362690* arg0) {
     Unk80362690_Unk0* slot;
     f32 savedDt;
     s32 p;
+
+    if (gOnlineActive) {
+        return splitFreeOnlineUpdate(arg0);
+    }
 
     pw64_player_switch(0);
     demoLogInput();
@@ -1808,8 +1983,6 @@ static s32 splitVehicleUpdate(Unk80362690* arg0) {
     f32 sp5C;
     s32 gameState = GAME_STATE_TEST_UPDATE;
     s32 p;
-    Gfx* savedHead;
-    Gfx* subDL;
 
     pw64_player_switch(0);
     demoLogInput();
@@ -1994,18 +2167,8 @@ static s32 splitVehicleUpdate(Unk80362690* arg0) {
 
         // Process any incoming collision event from remote peer
         while (pw64_online_poll_event(ev)) {
-            if (ev[0] == ONLINE_EVENT_COLLISION && sSplitCollCooldown <= 0.0f) {
-                Vec3F posL, velL;
-                f32 radL, mkL;
-                s32 collL, realmL;
-                s32 trigCrash = (ev[1] == SPLIT_COLLISION_CRASH);
-                pw64_player_switch(localP);
-                if (splitReadPlayerPhys(&arg0->unkC[0], &posL, &velL, &radL, &mkL, &collL, &realmL)) {
-                    velL.z += trigCrash ? -10.0f : 6.0f;
-                    splitApplyPlayerCollision(&arg0->unkC[0], &posL, &velL, trigCrash, (localP == 0) ? -1.0f : 1.0f);
-                    sSplitCollCooldown = trigCrash ? 1.0f : 0.35f;
-                    sndPlaySfx(trigCrash ? SFX_CRASH_LANDING_REVEAL : SFX_GYRO_MISSILE_HIT);
-                }
+            if (ev[0] == ONLINE_EVENT_COLLISION) {
+                splitOnlineRemoteCollision(arg0, localP, ev[1]);
             }
         }
 
@@ -2049,23 +2212,7 @@ static s32 splitVehicleUpdate(Unk80362690* arg0) {
             gameState = GAME_STATE_RESULTS;
         }
 
-        // Render ONLY local player's full-screen 16:9 view into extended-RDRAM sub-DL!
-        uvGfxBegin();
-        subDL = sSplitDL[gGfxFbIndex];
-        gSPDisplayList(gGfxDisplayListHead++, subDL);
-        savedHead = gGfxDisplayListHead;
-        gGfxDisplayListHead = subDL;
-
-        pw64_player_switch(localP);
-        gSplitRenderPlayer = -1;
-        func_8034B624(arg0->unkC[0].unk70);
-
-        gSPEndDisplayList(gGfxDisplayListHead++);
-        gGfxDisplayListHead = savedHead;
-        uvGfxEnd();
-
-        pw64_player_switch(localP);
-        func_80313D74();
+        splitRenderLocalView(arg0, localP);
     } else {
         splitUpdatePlayersAndCollision(arg0);
         uvEventPost(0x16, 0);
@@ -2615,8 +2762,6 @@ static s16 sTitleOnline_FR[] = {
 // GAMESTART, 2P, ONLINE, FREE PLAY, OPTION (the middle three get own labels)
 static s32 sEuTitleMenuIds[5] = { 0x1A3, 0x1A3, 0x1A3, 0x1A3, 0x21 };
 static s16 sTitleFreePlay[20];
-
-static s32 splitRunOnlineLobbyScreen(void);
 
 static s16* selectEuTitle2PLabel(void) {
     s16* opt = textGetDataByIdx(0x21);
@@ -3198,7 +3343,6 @@ RECOMP_PATCH s32 cannonLoad802D77D8(Unk80362690* arg0, CannonballData* cbData) {
 
         if (onlineRole != ONLINE_ROLE_OFFLINE) {
             sOnlineLocalPlayer = (onlineRole == ONLINE_ROLE_HOST) ? 0 : 1;
-            sOnlineStateSeq = 0;
             gOnlineActive = 1;
             gSplitActive = 1;
             gSplitRenderPlayer = -1;
@@ -4963,7 +5107,7 @@ static void splitDrawCodeTiles(const char* code6, s32 activeSlot, u8 acR, u8 acG
     }
 }
 
-static s32 splitRunOnlineLobbyScreen(void) {
+s32 splitRunOnlineLobbyScreen(void) {
     Camera* camera = D_80362690->unkC[D_80362690->unk9C].unk70;
     s32 sub = 0;      // 0=Mode Select, 1=Host Lobby, 2=Join 6-Char Code Entry
     s32 modeSel = 0;  // 0=Host Game, 1=Join Game
