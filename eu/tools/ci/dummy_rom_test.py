@@ -79,7 +79,7 @@ if windows:
     source = work / "source"
     with tarfile.open(copy / "source.tar.xz") as tar:
         tar.extractall(source, filter="data")
-for path in (copy / "Thermic64", source / "eu/tools/build_eu_elf.sh", source / "eu/config/pilotwings64.eu.yaml"):
+for path in (copy / "Thermic64", source / "eu/tools/build_eu_elf.py", source / "eu/config/pilotwings64.eu.yaml"):
     name = path.name
     text = path.read_bytes()
     assert real.encode() in text, name

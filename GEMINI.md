@@ -199,9 +199,11 @@ Zwei Wege:
 
 | Was (Release) | Warum |
 |---|---|
-| `eu/launcher/make_release_windows.py`, Workflow `eu-windows-release-build.yml` | Packt Python+splat, PortableGit, clang-cl/lld, Zig, CMake, Ninja, MIPS-binutils, N64Recomp/RSPRecomp, xwin |
+| `eu/launcher/make_release_windows.py`, Workflow `eu-windows-release-build.yml` | Packt Python+splat, Zig, llvm-rc/llvm-mt, CMake, Ninja, MIPS-binutils, N64Recomp/RSPRecomp, xwin und die schon gepatchten Quellen |
 | `eu/launcher/win_stub.c` (`Thermic64.exe`), `t64_windows.py` | Startet das mitgelieferte Python; Einrichtung, Start, Dialoge |
-| Zig für die MIPS-C-Patches | Das offizielle Windows-LLVM hat kein MIPS-Ziel |
+| Zig ist der einzige Compiler (`eu/launcher/zig_stub.c` als `clang-cl`, `lld-link`, `llvm-lib`) | Wird für die MIPS-C-Patches ohnehin gebraucht; spart ca. 50 MB LLVM |
+| Kein Git: Patches beim Paketbau angewendet, RecompFrontend als GitHub-Zip mit Prüfsumme je Submodul (`submodules.json`) | Spart ca. 45 MB |
+| `eu/tools/build_eu_elf.py`, `recompile_eu.py` (die `.sh` rufen sie nur auf) | Eine Fassung für Linux und Windows, keine Shell nötig |
 | xwin lädt C-Laufzeit und Windows SDK von Microsoft, erst nach Lizenz-Häkchen | Darf nicht mitgeliefert werden |
 | `subst`-Laufwerk beim Bauen, `portable.txt` neben der `.exe` | Leerzeichen/lange Pfade; Spielstände bleiben im Datenordner |
 | `tools.tar.xz`, `source.tar.xz`, Listen `UNNEEDED_*` in `make_release_windows.py` | Kleines Zip: gepackt, Unbenutztes weggelassen; nach dem Build wieder gelöscht |

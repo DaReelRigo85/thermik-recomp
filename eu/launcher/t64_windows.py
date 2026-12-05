@@ -1,7 +1,7 @@
 """Windows half of eu/launcher/Thermic64.
 
-A Windows release ships its build tools (Git with bash, LLVM, Zig, CMake, Ninja,
-MIPS binutils, the two recompilers, xwin) and the sources packed, to keep the
+A Windows release ships its build tools (Zig as compiler and linker, CMake, Ninja,
+MIPS binutils, the two recompilers, xwin) and the already patched sources packed, to keep the
 download small; only Python with splat and the C++ runtime lie open in tools/.
 The setup unpacks both into the data folder and removes them again after a
 successful build. Only the
@@ -9,9 +9,9 @@ Microsoft C runtime and Windows SDK are not shipped: xwin downloads them from
 Microsoft on the player's PC, after the player accepts the license. No WSL, no
 Visual Studio, no administrator rights.
 """
-import collections, ctypes, os, re, shutil, string, subprocess, sys, tarfile
+import collections, ctypes, hashlib, os, re, shutil, string, subprocess, sys, tarfile, zipfile
 from contextlib import contextmanager
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 MS_LICENSE_URL = "https://go.microsoft.com/fwlink/?LinkId=2086102"
 TOOLS_ARCHIVE, SOURCE_ARCHIVE = "tools.tar.xz", "source.tar.xz"
@@ -71,26 +71,23 @@ def clean_up(folder):
         print(f"Could not remove {folder}: {error}", flush=True)
 
 
-def tool_env(tools, extra_path=()):
+def tool_env(tools):
     """A closed environment: only the shipped tools and Windows itself, so
     nothing installed on the player's PC changes the build."""
     system = os.environ.get("SystemRoot", r"C:\Windows")
-    path = [str(p) for p in extra_path] + [
+    path = [
         str(tools / name) for name in
-        ("python", r"mips\bin", r"llvm\bin", r"cmake\bin", "ninja", r"git\cmd", "redist")]
+        ("python", r"mips\bin", r"llvm\bin", r"cmake\bin", "ninja", "redist")]
     path += [rf"{system}\System32", system]
     env = {k: v for k, v in os.environ.items()
            if k.upper() not in ("PATH", "INCLUDE", "LIB", "LIBPATH", "CL", "_CL_", "LINK")
            and not k.upper().startswith(("PYTHON", "VS", "VCTOOLS", "WINDOWSSDK"))}
-    env.update(PATH=os.pathsep.join(path), PYTHONUTF8="1", PYTHONNOUSERSITE="1",
-               GIT_CONFIG_COUNT="2",
-               GIT_CONFIG_KEY_0="core.autocrlf", GIT_CONFIG_VALUE_0="false",
-               GIT_CONFIG_KEY_1="core.longpaths", GIT_CONFIG_VALUE_1="true")
+    env.update(PATH=os.pathsep.join(path), PYTHONUTF8="1", PYTHONNOUSERSITE="1")
     return env
 
 
 def use_tools(tools):
-    """For this process and the git calls of the common code."""
+    """Close the environment of this process too."""
     env = tool_env(tools)
     for key in [k for k in os.environ if k not in env]:
         del os.environ[key]
@@ -101,6 +98,63 @@ def use_shipped_tools(here):
     tools = here / "tools"
     if tools.is_dir():
         use_tools(tools)
+
+
+# ------------------------------------------------------ source downloads ----
+# Without Git: GitHub offers every commit as a zip. The release records for each
+# a checksum of the files in it, so only exactly those are built.
+def download(url, target):
+    """With the curl of Windows, which uses the system's certificates and proxy."""
+    own = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "curl.exe"
+    curl = str(own) if own.is_file() else "curl"
+    return subprocess.run([curl, "--fail", "--location", "--silent", "--show-error", "--retry", "3",
+                           "--output", str(target), url]).returncode == 0
+
+
+def archive_files(archive):
+    """(path below the archive's top folder, entry) for every file in it."""
+    for entry in archive.infolist():
+        parts = PurePosixPath(entry.filename).parts[1:]
+        if entry.is_dir() or not parts:
+            continue
+        if any(p == ".." or ":" in p or "\\" in p for p in parts):
+            raise RuntimeError(f"Unsafe file name in a downloaded archive: {entry.filename}")
+        yield "/".join(parts), entry
+
+
+def content_digest(archive):
+    digest = hashlib.sha256()
+    for name, entry in sorted(archive_files(archive), key=lambda f: f[0]):
+        digest.update(name.encode() + b"\0" + hashlib.sha256(archive.read(entry)).digest())
+    return digest.hexdigest()
+
+
+def fetch_module(core, cache, path, pin, accepted):
+    name = Path(path).name
+    dest = cache / f"{name}-{pin['commit'][:12]}"
+    if (dest / ".complete").is_file():
+        return dest
+    if not accepted:
+        raise core.Fail(f"{name} must be downloaded. Allow downloads (--accept-downloads) and "
+                        "run the setup again.")
+    remove_tree(dest)
+    dest.mkdir(parents=True)
+    zipped = cache / "download.zip"
+    for part in pin["archives"]:
+        core.progress(0.02, f"Downloading {name}")
+        if not download(part["url"], zipped):
+            raise core.Fail(f"Download of {name} failed. Check the internet connection.")
+        with zipfile.ZipFile(zipped) as archive:
+            if content_digest(archive) != part["sha256"]:
+                raise core.Fail(f"The download from {part['url']} does not have the expected "
+                                "content, so it is not used.")
+            for file, entry in archive_files(archive):
+                target = dest / part["path"] / file
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(archive.read(entry))
+        zipped.unlink()
+    (dest / ".complete").touch()
+    return dest
 
 
 # ------------------------------------------------------------ short paths ----
@@ -250,10 +304,10 @@ def build(core, data, rom, info, accepted, ms_accepted):
         saved = dict(os.environ)
         try:
             use_tools(tools)
-            modules = {path: core.fetch_module(cache, path, pin, accepted)
+            modules = {path: fetch_module(core, short / "cache", path, pin, accepted)
                        for path, pin in info["fetch"].items()}
             windows_sdk(core, tools, cache)
-            compile_game(core, short, tools, modules, info, game)
+            compile_game(core, short, tools, modules, game)
         finally:
             os.environ.clear()
             os.environ.update(saved)
@@ -262,14 +316,10 @@ def build(core, data, rom, info, accepted, ms_accepted):
             clean_up(folder)
 
 
-def compile_game(core, short, tools, modules, info, game):
+def compile_game(core, short, tools, modules, game):
     with open(short / "build.log", "w", encoding="utf-8") as log:
         src = short / "src"
         unpack(core, core.HERE / SOURCE_ARCHIVE, src, .04, .08, "Unpacking the sources")
-        # The patch scripts use "git apply": each library needs its own repository.
-        for rel in info["repos"]:
-            for cmd in (["init", "-q"], ["add", "-A", "-f"]):
-                subprocess.run(["git", *cmd], cwd=src / rel, check=True)
         for path, cached in modules.items():
             remove_tree(src / path)
             shutil.copytree(cached, src / path)
@@ -288,9 +338,6 @@ def compile_game(core, short, tools, modules, info, game):
 
         env = tool_env(tools)
         env.update(sdk_variables(short / "cache" / SDK_DIR))
-        # The shell scripts need the Unix tools that come with Git.
-        shell_env = tool_env(tools, [tools / "git" / "usr" / "bin"])
-        bash = tools / "git" / "bin" / "bash.exe"
         python = tools / "python" / "python.exe"
         llvm = tools / "llvm" / "bin"
         env.update(PW64_MIPS_ZIG=str(tools / "zig" / "zig.exe"),
@@ -298,10 +345,9 @@ def compile_game(core, short, tools, modules, info, game):
                    ZIG_GLOBAL_CACHE_DIR=str(short / "cache" / "zig"))
         out = src / "eu" / "build-windows"
 
-        run_step(core, log, [python, "tools/patch_all.py"], src, env, .09, "Patching libraries")
-        run_step(core, log, [bash, "eu/tools/build_eu_elf.sh", (short / "build" / "pw64.eu.z64").as_posix()],
-                 src, shell_env, .11, "Reading your ROM")
-        run_step(core, log, [bash, "eu/tools/recompile_eu.sh"], src, shell_env, .28, "Recompiling the game")
+        run_step(core, log, [python, "eu/tools/build_eu_elf.py", short / "build" / "pw64.eu.z64"],
+                 src, env, .09, "Reading your ROM")
+        run_step(core, log, [python, "eu/tools/recompile_eu.py"], src, env, .28, "Recompiling the game")
         run_step(core, log, [python, "eu/tools/build_patches_eu.py"], src, env, .38, "Applying patches")
         run_step(core, log, [
             tools / "cmake" / "bin" / "cmake.exe", "-S", src / "eu", "-B", out, "-G", "Ninja",
