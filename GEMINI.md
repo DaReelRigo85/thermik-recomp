@@ -302,6 +302,15 @@ gespielt**):
   Pause nur Spieler 1; „Neustart“ im Menü startet beide.
 - Online ist offen (Paket 2b).
 
+### Rückmeldung 1b und Falle bei Nightlies vom selben Tag (05.12.2026)
+
+Das freie Spiel allein läuft beim Inhaber (Auswahl, alle sechs Fahrzeuge,
+Neustart, "Bei Absturz", Pause). 2a ist noch nicht getestet: GitHub listete die
+neueste Nightly (`296e081`) unter den älteren desselben Tages, anscheinend nach
+dem Commit im Tag-Namen sortiert. Installiert war `d53825a`, dort fehlt die
+Zeile "Spieler". Nach dem Austausch des Programms muss die Einrichtung neu
+laufen.
+
 ## Als Nächstes
 
 0. Vor dem Öffentlichmachen: Ältere Stände (Releases `v0.1.0` und
