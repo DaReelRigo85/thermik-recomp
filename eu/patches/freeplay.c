@@ -2,6 +2,7 @@
 // cannonball. The split-screen frame loop and the setup loop are in splitscreen.c.
 
 #include "freeplay.h"
+#include "freerockets.h"
 #include "splitscreen.h"
 
 #include <uv_chan.h>
@@ -241,6 +242,14 @@ s32 freeplayFlying(s32 player) {
         return sRemoteFlying;
     }
     return sEndTime[player] < 0.0f;
+}
+
+s32 freeplayInFlight(s32 player) {
+    return sEndTime[player] < 0.0f && sHitTime[player] < 0.0f;
+}
+
+void freeplayShotDown(s32 player) {
+    sHitTime[player] = 0.0f;
 }
 
 s32 freeplayOnline(void) {
@@ -964,6 +973,7 @@ void freeplayAfterTaskLoad(Unk80362690* arg0) {
     // The state of a finished task: no goals, no "land now", no time limit.
     arg0->unkA0 = 0;
     freeResetTimers();
+    freeRocketsReset();
 }
 
 void freeplayPlayerSetup(Unk80362690_Unk0* slot, s32 player) {
@@ -1063,6 +1073,7 @@ void freeplayPlayerRestart(Unk80362690* arg0, s32 player) {
     slot = &arg0->unkC[0];
 
     // End what the flight left in the world before its handles are forgotten.
+    freeRocketsDrop(slot, player);
     freeDropSmoke(&slot->smokeId, -1);
     switch (slot->veh) {
     case VEHICLE_HANG_GLIDER:
@@ -1105,6 +1116,7 @@ void freeplayPlayerRestart(Unk80362690* arg0, s32 player) {
 }
 
 static s32 freeRestart(Unk80362690* arg0) {
+    freeRocketsRelease();
     func_8032D51C(0);
     func_802ECE94(arg0);
     freeResetTimers();
@@ -1112,6 +1124,7 @@ static s32 freeRestart(Unk80362690* arg0) {
 }
 
 static s32 freeLeave(Unk80362690* arg0, s32 reopen) {
+    freeRocketsRelease();
     func_8032D51C(0);
     func_802ECE94(arg0);
     pw64_set_split_enabled(0);
@@ -1540,9 +1553,11 @@ s32 freeplayUpdate(Unk80362690* arg0) {
     func_802F89A0(D_80362E88);
     windObjFrameUpdate();
 
+    freeRocketsBeforeMove(slot, 0);
     if (freeplayPlayerFrame(arg0, slot, 0)) {
         return freeRestart(arg0);
     }
+    freeRocketsFrame(arg0, 1);
 
     uvEventPost(0x16, 0);
     taskFrameUpdate(&slot->unk2C, slot->unk20);

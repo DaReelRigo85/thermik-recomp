@@ -157,6 +157,8 @@ Controller support works out of the box, and bindings can be changed in the
 | B | C | L / R | A / S |
 | C buttons | I J K L | D-pad | T F G H |
 
+L fires the rockets in free play.
+
 ### While split-screen is on
 
 Both players use a fixed layout, and changes in the **Controls** tab do not
@@ -169,7 +171,7 @@ apply.
 | B | B or X | C | Left Shift |
 | Z | Left trigger | Z | E |
 | R | Right trigger or right shoulder | | Q |
-| L | Left shoulder | | |
+| L | Left shoulder | V | R |
 | C buttons | Right stick | I J K L | |
 | Start | Start | Enter | |
 | D-pad | D-pad | | |
@@ -185,6 +187,15 @@ jumble hopper and birdman.
 
 **2P Player Collision** in the same settings decides what happens when you
 touch: `Off`, `Bounce` (default) or `Crash`.
+
+## Free play
+
+Choose **Free play** in the title menu, pick an island, one player, two players
+or online, and a vehicle and pilot for everyone (all vehicles but the
+cannonball). There are no tasks and no time limit, and nothing is saved.
+
+Every vehicle can fire rockets with **L** (the gyrocopter also with Z). With two
+players on one machine, a hit counts a point. Rockets are not shared online yet.
 
 ## Online multiplayer
 

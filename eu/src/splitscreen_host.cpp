@@ -289,6 +289,7 @@ bool get_input(int controller_num, uint16_t* buttons, float* x, float* y) {
             if (keys[SDL_SCANCODE_X])      pressed |= BTN_A;
             if (keys[SDL_SCANCODE_C])      pressed |= BTN_B;
             if (keys[SDL_SCANCODE_Z])      pressed |= BTN_Z;
+            if (keys[SDL_SCANCODE_V])      pressed |= BTN_L;
             if (keys[SDL_SCANCODE_RETURN]) pressed |= BTN_START;
             if (keys[SDL_SCANCODE_I])      pressed |= BTN_CUP;
             if (keys[SDL_SCANCODE_K])      pressed |= BTN_CDOWN;
@@ -304,6 +305,7 @@ bool get_input(int controller_num, uint16_t* buttons, float* x, float* y) {
             if (keys[SDL_SCANCODE_LSHIFT]) pressed |= BTN_B;
             if (keys[SDL_SCANCODE_E])      pressed |= BTN_Z;
             if (keys[SDL_SCANCODE_Q])      pressed |= BTN_R;
+            if (keys[SDL_SCANCODE_R])      pressed |= BTN_L;
             if (keys[SDL_SCANCODE_A])      stick_x = -1.0f;
             if (keys[SDL_SCANCODE_D])      stick_x =  1.0f;
             if (keys[SDL_SCANCODE_W])      stick_y =  1.0f;

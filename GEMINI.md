@@ -320,6 +320,41 @@ sortiert auch über den alten Tags. Dateinamen bleiben beim Datum.
   `nightly-...`, und ein späteres Nightly dieses Tages wird vermutlich erst
   nach dem nächsten Datum angeboten.
 
+Paket 2b: zu zweit über das Internet (05.12.2026, **übersetzt und gebunden,
+nicht gespielt**):
+
+- Auswahlzeile „Spieler“: 1, 2 oder Online. Nutzt den Raum des Wettkampfs (Relay
+  unverändert) mit eigenen Phasen 16–18 in den Lobby-Wörtern. Jeder wählt
+  Fahrzeug und Pilot, der Gastgeber zusätzlich Insel und „Bei Absturz“.
+- Im Flug fliegt jedes Gerät nur sein Fahrzeug (`splitFreeOnlineUpdate`), das
+  andere folgt den Paketen; Flugnummer in den Zustands-Flags.
+- Pause hält nur den eigenen Flug an (der andere fliegt weiter). „Neustart“ gilt
+  nur für sich, „Auswahl“ holt beide zurück (Verbindung bleibt), „Beenden“ trennt.
+- Mitbehobene Fehler im Wettkampf online: Nach erneutem Versuch verwarf eine
+  Seite die Pakete (`sOnlineStateSeq` wurde zurückgesetzt); ein neuer Gast bekam
+  nach einem Abbruch seine Ereignisse verworfen.
+- Grenzen: Das andere Fahrzeug wird nur nach Lage gezeigt (kein Absturzbild),
+  kein Einstieg in einen laufenden Flug.
+
+Paket 3: Raketen (05.12.2026, **übersetzt und gebunden, nicht gespielt**):
+
+- `eu/patches/freerockets.c`/`.h`. Flug, Rauchspur, Wind, Geländetreffer und
+  Explosion sind der Code des Gyrocopters (`func_802F6EE0`, `func_802F7224`).
+  Andere Fahrzeuge bekommen dafür einen eigenen Datenblock `GyrocopterData`, in
+  dem nur die Raketenfelder gefüllt werden.
+- Abschuss mit L (Tastatur im Splitscreen: V bzw. R), beim Gyrocopter wie bisher
+  auch Z. Fadenkreuz immer sichtbar (gelb bereit, schwarz lädt); das eigene
+  Fadenkreuz des Gyrocopters bei Z wird ausgeblendet. Je Spieler 2 Raketen,
+  0,5 s Abstand; alle zusammen höchstens 4 Rauchspuren.
+- Zwei Spieler am selben Gerät: Treffer, wenn die Bahn näher als Fahrzeugradius
+  + 2 am anderen vorbeigeht. Punkt für den Schützen, der Getroffene startet nach
+  1,5 s neu (unabhängig von „Bei Absturz“), 3 s Schutz nach jedem Start.
+  Anzeige „TREFFER n“ je Hälfte. Der Stand wird bei Neustart/Verlassen des Flugs
+  gelöscht.
+- Online noch ohne Raketen (L tut nichts; Abgleich ist Paket 5).
+- Ungeprüft: Lage der Anzeigen, Fadenkreuz je Fahrzeug, Trefferradius,
+  Abschussgeräusch.
+
 ## Als Nächstes
 
 0. Vor dem Öffentlichmachen: Ältere Stände (Releases `v0.1.0` und

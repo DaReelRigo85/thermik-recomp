@@ -5,6 +5,7 @@
 
 #include "splitscreen.h"
 #include "freeplay.h"
+#include "freerockets.h"
 
 #include <uv_audio.h>
 #include <uv_chan.h>
@@ -1935,6 +1936,7 @@ static s32 splitFreeUpdate(Unk80362690* arg0) {
     for (p = 0; p < 2; p++) {
         pw64_player_switch(p);
         slot = &arg0->unkC[0];
+        freeRocketsBeforeMove(slot, p);
         if (freeplayPlayerFrame(arg0, slot, p)) {
             freeplayPlayerRestart(arg0, p);
             // The first frame from the start, so that model and camera are set.
@@ -1943,6 +1945,7 @@ static s32 splitFreeUpdate(Unk80362690* arg0) {
         }
         func_8033F6F8(&slot->unk2C, &slot->unk2C);
     }
+    freeRocketsFrame(arg0, 2);
 
     splitUpdatePlayersAndCollision(arg0);
     uvEventPost(0x16, 0);
@@ -3753,6 +3756,11 @@ RECOMP_PATCH void hudDrawLowFuel(HUDState* hud) {
 
 RECOMP_PATCH void hudDrawStartText(HUDState* hud) {
     s32 y = 140;
+
+    // Called for every vehicle after its instruments, in each player's view.
+    if (gFreePlayActive) {
+        freeRocketsDrawHud((gSplitRenderPlayer >= 0) ? gSplitRenderPlayer : 0);
+    }
 
     if ((hud->unkBD0[0] != -1) && !(sHudState.unk14 < hud->unkC58)) {
         if (hud->unkC48 < (sHudState.unk14 - hud->unkC4C)) {

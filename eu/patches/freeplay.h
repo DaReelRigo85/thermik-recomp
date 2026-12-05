@@ -74,6 +74,11 @@ s32 freeplayFlying(s32 player);
 s32 freeplayWantsPause(Unk80362690* arg0);
 s32 freeplayPause(Unk80362690* arg0);
 
+/* For the rockets: whether a player is still flying (not landed, down or on the
+ * way back to the start), and a hit, after which the player starts again. */
+s32 freeplayInFlight(s32 player);
+void freeplayShotDown(s32 player);
+
 /* Drawing and text helpers that live in splitscreen.c. */
 #define UI_LANG_EN 0
 #define UI_LANG_DE 1
