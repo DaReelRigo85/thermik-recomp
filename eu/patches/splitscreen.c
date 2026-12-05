@@ -641,6 +641,7 @@ RECOMP_PATCH s32 gameUpdateStateTestSetup(Unk80362690* arg0) {
     temp_s0 = &arg0->unkC[arg0->unk9C];
     sp28 = 1.0f;
     gSplitActive = 0;
+    pw64_split_pads(0);
     gOnlineActive = 0;
     gSplitRenderPlayer = -1;
     sSplitResultsPending = 0;
@@ -825,6 +826,7 @@ RECOMP_PATCH s32 gameUpdateStateTestSetup(Unk80362690* arg0) {
             pw64_player_switch(0);
             gOnlineActive = 0;
             gSplitActive = 1;
+            pw64_split_pads(1); // two players on this machine
         }
         sndSetMusic(bgmId);
         arg0->unkA1 = 0;
@@ -978,6 +980,7 @@ RECOMP_PATCH void func_802ECE94(Unk80362690* arg0) {
         pw64_player_switch(0);
         restoreFullViewport(arg0->unkC[0].unk70);
         gSplitActive = 0;
+        pw64_split_pads(0);
         gOnlineActive = 0;
         gSplitRenderPlayer = -1;
     }
@@ -2546,6 +2549,8 @@ RECOMP_PATCH void func_803427FC(void) {
     s32 musicId;
     s32 fromFreePlay = freeplayOnTitleLoad();
 
+    pw64_split_pads(0);
+
     D_80378CE0 = (TitleScreenState*)_uvMemAllocAlign8(sizeof(TitleScreenState));
     uvMemSet(D_80378CE0, 0, sizeof(TitleScreenState));
     // Exact EU title screen sprites & positions (verified from eu/pilotwings64.eu.elf)
@@ -2981,6 +2986,7 @@ RECOMP_PATCH s32 cannonLoad802D77D8(Unk80362690* arg0, CannonballData* cbData) {
 
     temp_s1 = &arg0->unkC[arg0->unk9C];
     gSplitActive = 0;
+    pw64_split_pads(0);
     gOnlineActive = 0;
     gSplitRenderPlayer = -1;
     sSplitResultsPending = 0;
@@ -3095,6 +3101,7 @@ RECOMP_PATCH s32 cannonLoad802D77D8(Unk80362690* arg0, CannonballData* cbData) {
             pw64_player_switch(0);
             gOnlineActive = 0;
             gSplitActive = 1;
+            pw64_split_pads(1); // two players on this machine
         }
         sSplitPlayerValid[0] = 0;
         sSplitPlayerValid[1] = 0;
@@ -3311,6 +3318,7 @@ RECOMP_PATCH s32 cannonFrame802D7B7C(Unk80362690* arg0) {
                     pw64_player_switch(0);
                     restoreFullViewport(arg0->unkC[0].unk70);
                     gSplitActive = 0;
+                    pw64_split_pads(0);
                     gSplitRenderPlayer = -1;
                     sSplitResultsPending = 1;
                     sSplitStats[0].flightTime = D_8034F850;
@@ -4389,6 +4397,7 @@ static s32 splitRun2PResultsScreen(Unk80362690* arg0, s32 isCannonball) {
         func_8033FCD0(0xFF);
     }
 
+    pw64_split_pads(0); // a menu again: P1 reads every pad
     pw64_debug(0x2B40, sSplitStats[0].totalScore, sSplitStats[1].totalScore, (s32)temp_s0->veh);
 
     while (chosenState == 0) {
@@ -4493,6 +4502,11 @@ static s32 splitRun2PResultsScreen(Unk80362690* arg0, s32 isCannonball) {
                 btnPress = (gControllerInfo[0].button & ~gControllerInfo[0].prevButton);
                 if (onlineRole == ONLINE_ROLE_OFFLINE) {
                     btnPress |= (gControllerInfo[1].button & ~gControllerInfo[1].prevButton);
+                }
+
+                // A D-pad bound to the stick as well must not move twice.
+                if (stickLock) {
+                    btnPress &= ~(R_JPAD | L_JPAD);
                 }
 
                 if (btnPress & R_JPAD) {

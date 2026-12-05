@@ -9,6 +9,7 @@ pw64_players_sync       = 0x8F002008;
 pw64_active_player      = 0x8F00200C;
 pw64_set_split_enabled  = 0x8F002010;
 pw64_split_collision_mode = 0x8F002014;
+pw64_split_pads         = 0x8F002018;
 
 /* Phase 5: EU Online Multiplayer host bridges (eu/src/online_host.cpp) */
 pw64_online_mode        = 0x8F002020;

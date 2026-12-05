@@ -20,7 +20,14 @@ enum class CollisionMode : uint32_t {
 CollisionMode get_collision_mode();
 void set_collision_mode(CollisionMode mode);
 
+// Whether two players are flying on this machine right now, so that each needs a
+// pad of their own. Everywhere else (menus, online) P1 is read like in single
+// player: every pad together, with the bindings of the Controls tab.
+bool pads_separate();
+void set_pads_separate(bool separate);
+
 // Reads input for controller_num (0 = P1, 1 = P2) when split-screen is active.
+// While the pads are not separate, only P2's keyboard fallback is read here.
 // Supports 2 SDL gamepads automatically (Pad 0 -> P1, Pad 1 -> P2) plus
 // keyboard fallback (Arrows/X/C/Z/Enter -> P1, WASD/Space/Shift/Tab -> P2)
 // so single-machine testing works even with 0 or 1 gamepad connected.

@@ -9,6 +9,7 @@
 //   - pw64_player_switch(idx)  -> swaps per-player EU RDRAM regions for slot idx (0 or 1)
 //   - pw64_players_sync()      -> snapshots current live RDRAM regions into both slots (active = 0)
 //   - pw64_active_player()     -> v0 = currently active player slot (0 or 1)
+//   - pw64_split_pads(sep)     -> sep != 0: read one pad per player (2P flight)
 
 #include "pw64/splitscreen.h"
 
@@ -33,6 +34,8 @@ std::atomic<bool> g_split_enabled{ [] {
     const char* env = std::getenv("PW64_SPLIT");
     return env != nullptr && env[0] != '\0' && std::strcmp(env, "0") != 0;
 }() };
+
+std::atomic<bool> g_pads_separate{ false };
 
 std::atomic<uint32_t> g_collision_mode{ [] {
     const char* env = std::getenv("PW64_SPLIT_COLLISION");
@@ -239,6 +242,14 @@ void set_enabled(bool enabled) {
     }
 }
 
+bool pads_separate() {
+    return g_pads_separate.load(std::memory_order_relaxed);
+}
+
+void set_pads_separate(bool separate) {
+    g_pads_separate.store(separate, std::memory_order_relaxed);
+}
+
 CollisionMode get_collision_mode() {
     const uint32_t v = g_collision_mode.load(std::memory_order_relaxed);
     return (v <= 2u) ? static_cast<CollisionMode>(v) : CollisionMode::Bounce;
@@ -264,7 +275,7 @@ bool get_input(int controller_num, uint16_t* buttons, float* x, float* y) {
     float stick_x = 0.0f;
     float stick_y = 0.0f;
 
-    SDL_GameController* pad = find_controller_by_slot(controller_num);
+    SDL_GameController* pad = pads_separate() ? find_controller_by_slot(controller_num) : nullptr;
     read_sdl_pad(pad, &pressed, &stick_x, &stick_y);
 
     const Uint8* keys = SDL_GetKeyboardState(nullptr);
@@ -350,6 +361,11 @@ void pw64_set_split_enabled(uint8_t* rdram, recomp_context* ctx) {
         return;
     }
     pw64::splitscreen::set_enabled(ctx->r4 != 0);
+}
+
+void pw64_split_pads(uint8_t* rdram, recomp_context* ctx) {
+    (void)rdram;
+    pw64::splitscreen::set_pads_separate(ctx->r4 != 0);
 }
 
 void pw64_split_collision_mode(uint8_t* rdram, recomp_context* ctx) {

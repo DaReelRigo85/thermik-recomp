@@ -10,6 +10,7 @@ void pw64_players_sync(void);
 s32 pw64_active_player(void);
 void pw64_set_split_enabled(s32 enabled);
 s32 pw64_split_collision_mode(void);
+void pw64_split_pads(s32 separate);
 
 /* Phase 5: Internet Online Multiplayer host bridges (eu/src/online_host.cpp). */
 #define ONLINE_ROLE_OFFLINE 0

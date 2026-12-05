@@ -271,6 +271,15 @@ Absturz-Einstellung und Paket 1b (**übersetzt und gebunden, nicht gespielt**):
   Raketenrucksack-Aufgabe. Werte kommen zur Laufzeit aus der ROM.
 - Auf `nightly` zum Testen: **nicht nach `main`**, bevor der Inhaber bestätigt.
 
+Eingabe im 2-Spieler-Betrieb (05.12.2026, **nicht gespielt**):
+
+- Fehler (Inhaber): Nach einmal „2 Spieler“ ließ sich das Menü nur noch mit dem
+  Stick bedienen. Grund: Mit aktivem Splitscreen las der Host die Pads immer
+  selbst und überging die Belegung aus dem Steuerungs-Tab.
+- Getrennt gelesen wird nur noch im laufenden 2-Spieler-Flug am selben Gerät
+  (`pw64_split_pads`). In Menüs, Ergebnisbild und online liest P1 wie allein.
+  Das Pausemenü im Splitscreen-Flug zählt noch zum Flug.
+
 ## Als Nächstes
 
 0. Vor dem Öffentlichmachen: Ältere Stände (Releases `v0.1.0` und
