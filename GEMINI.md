@@ -230,7 +230,7 @@ Paket 0:
 
 - `eu/tools/freeplay_probe.py <EU-ROM>` listet Startplätze je Insel/Fahrzeug und
   die Level mit der Raketentextur `0x147`. Bericht (`freeplay_probe.txt`) nicht
-  committen. Nur mit künstlicher Test-ROM geprüft, nicht mit echter.
+  committen.
 - Aus dem Code gelesen: höchstens 4 Effektspuren gleichzeitig (`D_8028AC40[4]`),
   also 2 Raketen je Spieler. Gyrocopter-Raketen werden in `func_802F7224` im
   Bewegungsschritt je Spieler berechnet, Daten liegen in den Fahrzeugdaten.
@@ -252,8 +252,8 @@ Paket 1 (erster Stand, **nur Patches übersetzt und gebunden, nicht gespielt**):
   `func_802EDAF0` (sonst Flugende nach 30 s Stehen). Nach Landung, Absturz oder
   Wasser 3,5 s Ergebnisanimation, dann Neustart. Eigenes Pausemenü (Weiter,
   Karte, Neustart, Auswahl, Beenden). Kein `saveFileWrite`.
-- Testbuild: Branch auschecken und wie gewohnt `build_linux_eu.sh <ROM>`; der
-  Branch löst kein Release aus.
+- Zum Testen auf `nightly` (05.12.2026), noch ungespielt: **nicht nach `main`**,
+  bevor der Inhaber den Test bestätigt hat.
 
 ## Als Nächstes
 
