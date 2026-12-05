@@ -174,6 +174,10 @@ def main():
     if any((folder / "source" / "lib" / "RecompFrontend").glob("*")):
         sys.exit("RecompFrontend must not be shipped.")
 
+    links = [p for p in folder.rglob("*") if p.is_symlink()]
+    if links:  # the setup copies the folder, which fails for players without administrator rights
+        sys.exit(f"Symbolic links in the release folder: {links}")
+
     archive = OUT / f"{name}.zip"
     archive.unlink(missing_ok=True)
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
