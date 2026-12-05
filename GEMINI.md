@@ -206,7 +206,8 @@ Zwei Wege:
 | `eu/tools/build_eu_elf.py`, `recompile_eu.py` (die `.sh` rufen sie nur auf) | Eine Fassung für Linux und Windows, keine Shell nötig |
 | xwin lädt C-Laufzeit und Windows SDK von Microsoft, erst nach Lizenz-Häkchen | Darf nicht mitgeliefert werden |
 | `subst`-Laufwerk beim Bauen, `portable.txt` neben der `.exe` | Leerzeichen/lange Pfade; Spielstände bleiben im Datenordner |
-| `tools.tar.xz`, `source.tar.xz`, Listen `UNNEEDED_*` in `make_release_windows.py` | Kleines Zip: gepackt, Unbenutztes weggelassen; nach dem Build wieder gelöscht |
+| `tools.tar.xz`, `source.tar.xz`, Listen `UNNEEDED_*` in `make_release_windows.py` und `release_common.py` | Kleines Zip: gepackt, Unbenutztes weggelassen; nach dem Build wieder gelöscht |
+| Linux: `prune_rootfs` in `make_release.sh`, Quellen als `source.tar.xz` | Kleines AppImage: ohne Grafiktreiber, GCC-Compiler, Handbücher; Clang ist auch `cc`/`c++`. Neu Benötigtes dort wieder aufnehmen und mit dem Setup-Test prüfen |
 | `DEV_ONLY` in `eu/launcher/Thermic64` | Notizen und Doku (u. a. diese Datei) kommen in kein Release-Paket |
 | `eu/tools/ci/dummy_rom_test.py` | Kompletter Setup-Lauf mit Ersatz-ROM (Windows und Linux) |
 | `eu/CMakeLists.txt` Windows-Zweige, `eu/src/online_host.cpp` Winsock | |

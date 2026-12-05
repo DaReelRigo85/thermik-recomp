@@ -1,4 +1,5 @@
-# Temporary: setup run of the Linux release with a stand-in ROM.
+# Temporary: setup run of the Linux release with a stand-in ROM, once with the
+# pruned root file system and once with the full one to compare what gets built.
 name: EU Linux check
 on:
   push:
@@ -7,13 +8,50 @@ permissions:
   contents: read
 jobs:
   linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        tools: [pruned, full]
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
       - run: git submodule update --init --recursive --depth 1 -- lib/N64ModernRuntime lib/RT64 lib/Pilotwings64Decomp
       - run: sudo apt-get update && sudo apt-get install -y debootstrap xz-utils wget file bubblewrap libsdl2-2.0-0 libgtk-3-0 libfreetype6 libvulkan1
-      - run: NO_APPIMAGE=1 bash eu/launcher/make_release.sh test
+      - if: matrix.tools == 'full'
+        run: |
+          sed -i 's/^prune_rootfs() {$/prune_rootfs() { return 0/' eu/launcher/make_release.sh
+          grep -n "^prune_rootfs" eu/launcher/make_release.sh
       - run: |
+          if [ "${{ matrix.tools }}" = full ]; then export ALLOW_DIRTY=1; fi
+          bash eu/launcher/make_release.sh test
+          ls -l eu/dist/release eu/dist/release/work eu/dist/release/thermic64-recomp-test-linux-x86_64
+      - name: Smoke test (as in the release workflow)
+        run: |
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
-          python3 eu/tools/ci/dummy_rom_test.py eu/dist/release/thermic64-recomp-test-linux-x86_64 "$RUNNER_TEMP/dummy"
+          root="$RUNNER_TEMP/rootfs"
+          mkdir -p "$root"
+          tar -xf eu/dist/release/work/rootfs.tar.xz -C "$root" --no-same-owner
+          du -sh "$root"
+          bwrap --die-with-parent --bind "$root" / --dev /dev --proc /proc --tmpfs /tmp \
+              --clearenv --setenv PATH /opt/splat/bin:/usr/bin:/bin /bin/bash -ec '
+                  for t in git cmake ninja pkg-config c++ clang \
+                      mips-linux-gnu-as mips-linux-gnu-ld mips-linux-gnu-objcopy; do
+                      command -v "$t" || { echo "missing: $t"; exit 1; }
+                  done
+                  pkg-config --exists sdl2 freetype2 gtk+-3.0 vulkan
+                  /opt/splat/bin/python3 -c "import splat, ipl3checksum, mapfile_parser, git"
+              '
+          rm -rf "$root"
+      - name: Setup run with a stand-in ROM
+        env:
+          APPIMAGE: pretend  # also takes the way that copies the files out of an AppImage
+        run: |
+          work="$RUNNER_TEMP/dummy"
+          python3 eu/tools/ci/dummy_rom_test.py eu/dist/release/thermic64-recomp-test-linux-x86_64 "$work"
+          data="$work/Recomp Library/data"
+          echo "--- needed libraries"
+          readelf -d "$data/build/Thermic64Recomp" | grep NEEDED
+          ls "$data/build" "$data/build/lib" 2>/dev/null
+          echo "--- configure"
+          grep -E "^-- |Could NOT|CMake Warning" "$data/build.log" | grep -v "compiler" | sed "s/ [0-9.]*s)$/)/" || true

@@ -73,9 +73,10 @@ def size_of(path):
 
 
 print("release folder:", size_of(copy))
-# The Windows release packs its sources: unpack them to change them, then pack again.
+# A release packs its sources: unpack them to change them, then pack again.
 source = copy / "source"
-if windows:
+packed = (copy / "source.tar.xz").is_file()
+if packed:
     source = work / "source"
     with tarfile.open(copy / "source.tar.xz") as tar:
         tar.extractall(source, filter="data")
@@ -90,7 +91,7 @@ toml = source / "eu" / "recomp" / "pilotwings64.eu.toml"
 text = re.sub(r"^\[\[patches\.(instruction|hook)\]\].*?(?=^\[|\Z)", "",
               toml.read_text(encoding="utf-8"), flags=re.S | re.M)
 toml.write_text(text, encoding="utf-8", newline="\n")
-if windows:
+if packed:
     with tarfile.open(copy / "source.tar.xz", "w:xz", preset=0) as tar:
         for path in sorted(source.iterdir()):
             tar.add(path, arcname=path.name)

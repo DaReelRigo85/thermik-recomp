@@ -5,8 +5,9 @@
 #   bash eu/launcher/make_release.sh <version>
 #
 # Output in eu/dist/release/: a .tar.gz and an AppImage of the same folder. Both
-# hold the program, the sources (without RecompFrontend) and the build tools as
-# an Ubuntu 24.04 root file system (glibc 2.39). No ROM, no game code.
+# hold the program, the sources (without RecompFrontend, packed with xz) and the
+# build tools as an Ubuntu 24.04 root file system (glibc 2.39) without the parts
+# the build never uses. No ROM, no game code.
 #
 # Asks for sudo once, to create that root file system. It is kept and reused;
 # REBUILD_ROOTFS=1 creates it again.
@@ -30,6 +31,36 @@ PACKAGES=(build-essential clang lld cmake ninja-build pkg-config git ca-certific
           libsdl2-dev libfreetype-dev libgtk-3-dev libvulkan-dev)
 
 die() { echo "Error: $*" >&2; exit 1; }
+
+# Take out of the root file system what the build never uses. It only links
+# against the system libraries, so no graphics drivers; Clang builds everything,
+# so no GCC compilers (their headers and libgcc stay). License texts stay.
+prune_rootfs() {
+    local root="${1:?}" lib="${1:?}/usr/lib/x86_64-linux-gnu" gcc="${1:?}/usr/lib/gcc/x86_64-linux-gnu"
+    # Graphics drivers and the second LLVM they bring along.
+    rm -rf "$lib"/dri "$lib"/gbm/dri_gbm.so "$lib"/libgallium-*.so "$lib"/libLLVM.so.2* \
+        "$lib"/libLLVM-2*.so "$lib"/libEGL_mesa.so* "$lib"/libGLX_mesa.so*
+    # GCC, libclang (the C API), the checkers, profilers and the second linker.
+    rm -rf "$root"/usr/libexec/gcc "$lib"/libclang-1*.so* "$lib"/gprofng "$lib"/libgprofng.so* \
+        "$lib"/lib{asan,tsan,lsan,ubsan,hwasan}.so*
+    rm -f "$root"/usr/bin/{,x86_64-linux-gnu-}{cpp,g++,gcc,gcc-ar,gcc-nm,gcc-ranlib,gcov,gcov-dump,gcov-tool,lto-dump}{,-[0-9]*} \
+        "$root"/usr/bin/{c89,c99}{,-gcc} "$root"/usr/bin/{,x86_64-linux-gnu-}{gold,ld.gold,dwp,gprofng*,gp-*} \
+        "$root"/usr/bin/{ctest,cpack}
+    ln -sfn clang "$root/usr/bin/cc"
+    ln -sfn clang++ "$root/usr/bin/c++"
+    # Static libraries nothing links (SDL2's stay: its CMake files list them).
+    rm -f "$lib"/lib{icu*,c,m-[0-9]*,mvec,gio-2.0,glib-2.0,gobject-2.0,X11,Xt,sepol,selinux,blkid,Lerc,tiff,pixman-1,webp*,jpeg,pcre2-*,dbus-1,brotli*,fontconfig}.a \
+        "$gcc"/*/lib{asan,tsan,lsan,ubsan,hwasan,objc,objc_gc,gomp,quadmath,itm,gcov,stdc++,stdc++exp,stdc++fs,supc++}.a
+    # Parts of Git and Perl, pip, package manager data.
+    rm -f "$root"/usr/lib/git-core/{git-daemon,git-http-backend,git-imap-send,git-http-push,git-http-fetch,git-shell,scalar}
+    rm -rf "$lib"/perl "$root"/usr/share/{perl,perl5} "$root"/opt/splat/lib/python3.*/site-packages/pip{,-*} \
+        "$root"/var/lib/dpkg/info "$root"/var/cache/apt "$root"/var/cache/debconf
+    find "$root"/usr "$root"/opt -depth -type d -name __pycache__ -exec rm -rf {} +
+    # Manuals and desktop data; of the documentation only the license texts.
+    rm -rf "$root"/usr/share/{icons,gir-1.0,man,info,locale,lintian,bug,vala,gitweb,bash-completion,mime,fonts,libthai,alsa,gtk-3.0,python-wheels,X11} \
+        "$root"/usr/share/vulkan/registry/validusage.json
+    find "$root"/usr/share/doc ! -type d ! -name copyright -delete
+}
 [[ "$VERSION" =~ ^[0-9A-Za-z._-]+$ ]] || die "usage: bash eu/launcher/make_release.sh <version>"
 cd "$REPO"
 if [ -z "${ALLOW_DIRTY:-}" ] && [ -n "$(git status --porcelain --ignore-submodules=dirty)" ]; then
@@ -71,12 +102,14 @@ if [ ! -f "$ARCHIVE" ] || [ -n "${REBUILD_ROOTFS:-}" ]; then
     # Nothing of the build machine in the archive.
     sudo truncate -s 0 "$ROOTFS/etc/resolv.conf" "$ROOTFS/etc/hostname"
     sudo rm -rf --one-file-system "${ROOTFS:?}/root/.cache"
+    echo "=== removing what the build never uses ==="
+    sudo bash -ec "$(declare -f prune_rootfs); prune_rootfs \"\$1\"" prune "$ROOTFS"
     # The player unpacks this without root, and must be able to remove it again.
     sudo chmod -R u+rwX,go+rX "$ROOTFS"
     cp "$ROOTFS/opt/packages.txt" "$WORK/packages.txt"
     echo "=== compressing (takes a while) ==="
     sudo tar --numeric-owner -C "$ROOTFS" --exclude='./proc/*' --exclude='./dev/*' -cf - . \
-        | xz -T0 > "$ARCHIVE.part"
+        | xz -T0 -9 > "$ARCHIVE.part"
     mv "$ARCHIVE.part" "$ARCHIVE"
 fi
 
@@ -92,6 +125,9 @@ cp "$REPO/LICENSE" "$REPO/THIRD_PARTY_NOTICES.md" "$FOLDER/"
 found="$(find "$FOLDER" -type f \( -iname '*.z64' -o -iname '*.n64' -o -iname '*.v64' -o -iname 'pilotwings*.elf' \))"
 [ -z "$found" ] || die "ROM or ELF files in the release folder: $found"
 [ -z "$(ls -A "$FOLDER/source/lib/RecompFrontend" 2> /dev/null)" ] || die "RecompFrontend must not be shipped."
+
+echo "=== sources ==="
+python3 eu/launcher/release_common.py "$FOLDER"
 
 echo "=== tar.gz ==="
 tar -C "$FOLDER" -czf "$OUT/$NAME.tar.gz" .

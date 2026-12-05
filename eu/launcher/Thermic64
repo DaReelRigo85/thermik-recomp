@@ -13,7 +13,7 @@ Options: --data <dir>, --accept-downloads, --accept-ms-license (Windows),
          --relay host:port, --relay-file <file>
 Contains no game data. Everything it writes goes into the data folder.
 """
-import collections, hashlib, json, os, re, shutil, subprocess, sys, zipfile
+import collections, hashlib, json, os, re, shutil, subprocess, sys, tarfile, zipfile
 from pathlib import Path
 
 EU_SHA1 = "fa4e0a1941eea83e09ca00197569e2464d70ecb0"
@@ -152,6 +152,20 @@ def copy_source(dest, exclude=()):
     shutil.copytree(SOURCE, dest, ignore=ignore, symlinks=True)
 
 
+def unpack(archive, dest, start, end, text):
+    """Unpack one of the release's archives; the progress runs from start to end."""
+    progress(start, text)
+    dest.mkdir(parents=True, exist_ok=True)
+    size, last = archive.stat().st_size, start
+    with open(archive, "rb") as f, tarfile.open(fileobj=f, mode="r|xz") as tar:
+        for member in tar:
+            tar.extract(member, dest, filter="data")
+            now = start + (end - start) * f.tell() / size
+            if now - last >= .005:
+                progress(now, text)
+                last = now
+
+
 def fetch_module(cache, path, pin, accepted):
     dest = cache / f"{Path(path).name}-{pin['commit'][:12]}"
     if (dest / ".complete").is_file():
@@ -226,7 +240,10 @@ def sandbox(data, game, accepted):
         staged.mkdir()
         for name in ("Thermic64", "submodules.json"):
             shutil.copy2(HERE / name, staged / name)
-        shutil.copytree(HERE / "source", staged / "source", symlinks=True)
+        if (HERE / "source.tar.xz").is_file():
+            shutil.copy2(HERE / "source.tar.xz", staged)
+        else:
+            shutil.copytree(HERE / "source", staged / "source", symlinks=True)
     cmd = [bwrap, "--die-with-parent", "--bind", str(rootfs), "/", "--dev", "/dev",
            "--proc", "/proc", "--tmpfs", "/tmp",
            "--ro-bind", "/etc/resolv.conf", "/etc/resolv.conf",
@@ -334,9 +351,12 @@ def prepare(data, game, accepted, ms_accepted=False):
     stamp_path.unlink(missing_ok=True)
     kept.write_bytes(rom)
 
-    progress(0.03, "Copying the sources")
     shutil.rmtree(src, ignore_errors=True)
-    copy_source(src, exclude=info["fetch"])
+    if (HERE / "source.tar.xz").is_file():  # a release
+        unpack(HERE / "source.tar.xz", src, .03, .05, "Unpacking the sources")
+    else:
+        progress(0.03, "Copying the sources")
+        copy_source(src, exclude=info["fetch"])
     # The patch scripts use "git apply", so each library needs its own repository
     # (parents first).
     for rel in info["repos"]:
