@@ -1,4 +1,5 @@
-// Free play (see freeplay.h). Single player, every vehicle but the cannonball.
+// Free play (see freeplay.h). One or two players, every vehicle but the
+// cannonball. The split-screen frame loop and the setup loop are in splitscreen.c.
 
 #include "freeplay.h"
 #include "splitscreen.h"
@@ -26,6 +27,7 @@
 #include "app/proxanim.h"
 #include "app/rocket_belt.h"
 #include "app/skydiving.h"
+#include "app/smoke.h"
 #include "app/snd.h"
 #include "app/task.h"
 #include "app/wind_objects.h"
@@ -63,6 +65,7 @@ void func_802F56B4(GyrocopterData* arg0, u8 arg1);
 void func_802F764C(GyrocopterData* arg0);
 void func_80325E1C(RocketBeltData* arg0);
 void func_803273C8(RocketBeltData* arg0, u8 arg1);
+void func_802CAA90(s32 objId);
 
 #define FREE_END_SECONDS 3.5f
 #define FREE_END_SKIP_AFTER 1.0f
@@ -78,23 +81,48 @@ void func_803273C8(RocketBeltData* arg0, u8 arg1);
 #define FREE_ISLANDS 4
 #define FREE_VEHICLES 6
 #define FREE_PILOTS 6
-#define FREE_ROWS 4
+#define FREE_MAX_ROWS 3
+#define FREE_PLAYERS 2
+// Size of D_80362748[0] and of the second player's copy in splitscreen.c.
+#define FREE_VEHICLE_DATA_SIZE 0x740
+
+// Pages of the selection screen: the common settings, then one per player.
+#define FREE_PAGE_COMMON 0
 
 s32 gFreePlayActive = 0;
 static s32 sReopen = 0;
 
 static s32 sSelIsland = 0;
-static s32 sSelVehicle = 0;
-static s32 sSelPilot = 0;
+static s32 sSelPlayers = 1;
+static s32 sSelVehicle[FREE_PLAYERS] = { 0, 2 };
+static s32 sSelPilot[FREE_PLAYERS] = { 0, 2 };
+static s32 sSelPage = FREE_PAGE_COMMON;
 static s32 sSelRow = 0;
 static s32 sSelCrashContinue = 0; // 0: a hit restarts the flight
 
-// After a landing, a crash or a dive into the water: seconds since the end of
-// the flight, negative while flying.
-static f32 sEndTime = -1.0f;
-static u8 sEndLanded = 0;
+// The running flight.
+static s32 sPlayers = 1;
+static u8 sPlayerVehicle[FREE_PLAYERS];
+static u16 sPlayerPilot[FREE_PLAYERS];
+// Flight test that gives each player's start pad.
+static u8 sPlayerCls[FREE_PLAYERS];
+static u8 sPlayerTest[FREE_PLAYERS];
+static u8 sPlayerTaskVehicle[FREE_PLAYERS];
+static TaskTPAD sStartPad[FREE_PLAYERS];
+
+// Per player. After a landing, a crash or a dive into the water: seconds since
+// the end of the flight, negative while flying.
+static f32 sEndTime[FREE_PLAYERS] = { -1.0f, -1.0f };
+static u8 sEndLanded[FREE_PLAYERS];
 // Seconds since a hit that restarts the flight, negative without one.
-static f32 sHitTime = -1.0f;
+static f32 sHitTime[FREE_PLAYERS] = { -1.0f, -1.0f };
+// Flight time at which this player started.
+static f32 sStartTime[FREE_PLAYERS];
+
+// Two players: vehicle and camera as they were right after the start, so that
+// one player can start again while the other one flies on.
+static u8 sKeptVehicle[FREE_PLAYERS][FREE_VEHICLE_DATA_SIZE] __attribute__((aligned(16)));
+static Camera sKeptCamera[FREE_PLAYERS] __attribute__((aligned(16)));
 
 static const u16 sIslandMaps[FREE_ISLANDS] = {
     MAP_HOLIDAY_ISLAND, MAP_CRESCENT_ISLAND, MAP_LITTLE_STATES, MAP_EVER_FROST_ISLAND,
@@ -136,12 +164,49 @@ static const char* freeVehicleName(u8 veh) {
     }
 }
 
+// Word copy (all sizes and addresses are multiples of 4). Volatile, so that the
+// compiler does not turn it into a call to memcpy, which patches do not have.
+static void freeCopy(void* dst, const void* src, u32 size) {
+    volatile u32* to = (volatile u32*)dst;
+    const u32* from = (const u32*)src;
+    u32 i;
+
+    for (i = 0; i < size / 4; i++) {
+        to[i] = from[i];
+    }
+}
+
+static void freeResetTimers(void) {
+    s32 p;
+
+    for (p = 0; p < FREE_PLAYERS; p++) {
+        sEndTime[p] = -1.0f;
+        sHitTime[p] = -1.0f;
+        sStartTime[p] = 0.0f;
+    }
+}
+
+s32 freeplayPlayers(void) {
+    return sPlayers;
+}
+
+u16 freeplayPilot(s32 player) {
+    return sPlayerPilot[player];
+}
+
+u8 freeplayVehicle(s32 player) {
+    return sPlayerVehicle[player];
+}
+
+s32 freeplayFlying(s32 player) {
+    return sEndTime[player] < 0.0f;
+}
+
 s32 freeplayOnTitleLoad(void) {
     s32 wasActive = gFreePlayActive;
 
     gFreePlayActive = 0;
-    sEndTime = -1.0f;
-    sHitTime = -1.0f;
+    freeResetTimers();
     return wasActive;
 }
 
@@ -178,34 +243,55 @@ static s32 freeFindTask(u16 map, u8 veh, u8* outCls, u8* outTest) {
     return FALSE;
 }
 
+// The flight test that gives this vehicle its start on the island.
+static s32 freeResolveTask(u16 map, u8 veh, u8* outCls, u8* outTest, u8* outTaskVehicle) {
+    *outTaskVehicle = veh;
+    if (freeFindTask(map, veh, outCls, outTest)) {
+        return TRUE;
+    }
+    // No sky diving on Little States, no jumble hopper on Ever-Frost.
+    if (veh == VEHICLE_SKY_DIVING) {
+        *outTaskVehicle = VEHICLE_HANG_GLIDER;
+    } else if (veh == VEHICLE_JUMBLE_HOPPER) {
+        *outTaskVehicle = VEHICLE_ROCKET_BELT; // starts standing on the ground
+    } else {
+        return FALSE;
+    }
+    return freeFindTask(map, *outTaskVehicle, outCls, outTest);
+}
+
 static s32 freeStartFlight(void) {
     Unk80362690_Unk0* slot = &D_80362690->unkC[0];
-    u8 veh = sVehicles[sSelVehicle];
-    u8 cls;
-    u8 test;
+    s32 world = 0;
+    s32 p;
 
     D_80362690->unk9C = 0;
-    sTaskVehicle = veh;
-    if (!freeFindTask(sIslandMaps[sSelIsland], veh, &cls, &test)) {
-        // No sky diving on Little States, no jumble hopper on Ever-Frost.
-        if (veh == VEHICLE_SKY_DIVING) {
-            sTaskVehicle = VEHICLE_HANG_GLIDER;
-        } else if (veh == VEHICLE_JUMBLE_HOPPER) {
-            sTaskVehicle = VEHICLE_ROCKET_BELT; // starts standing on the ground
-        } else {
-            return FALSE;
-        }
-        if (!freeFindTask(sIslandMaps[sSelIsland], sTaskVehicle, &cls, &test)) {
+    for (p = 0; p < sSelPlayers; p++) {
+        sPlayerVehicle[p] = sVehicles[sSelVehicle[p]];
+        sPlayerPilot[p] = sPilots[sSelPilot[p]];
+        if (!freeResolveTask(sIslandMaps[sSelIsland], sPlayerVehicle[p], &sPlayerCls[p], &sPlayerTest[p],
+                             &sPlayerTaskVehicle[p])) {
             return FALSE;
         }
     }
+    sPlayers = sSelPlayers;
+    // The island's weather, thermals and landing pads come from one flight
+    // test: the first player's, except that a hang glider needs its thermals and
+    // a sky diving test has little on the ground.
+    if (sPlayers == 2 && sPlayerVehicle[0] != VEHICLE_HANG_GLIDER &&
+        (sPlayerVehicle[1] == VEHICLE_HANG_GLIDER || sPlayerVehicle[0] == VEHICLE_SKY_DIVING)) {
+        world = 1;
+    }
+    sTaskVehicle = sPlayerTaskVehicle[world];
+
     D_80362690->unkA2 = 0;
     D_80362690->unkA4 = FALSE;
-    slot->pilot = sPilots[sSelPilot];
-    slot->veh = veh;
-    slot->cls = cls;
-    slot->test = test;
+    slot->pilot = sPlayerPilot[0];
+    slot->veh = sPlayerVehicle[0];
+    slot->cls = sPlayerCls[world];
+    slot->test = sPlayerTest[world];
     gFreePlayActive = 1;
+    pw64_set_split_enabled(sPlayers == 2);
     // The title level is gone after this flight: have it loaded again.
     func_802EBBB8();
     return TRUE;
@@ -222,21 +308,45 @@ static void freeBeginBoxes(void) {
 #define FREE_ROW_Y(row) (160 - (row) * 40)
 #define FREE_ROW_HEIGHT 37
 
+static s32 freePageRows(void) {
+    return (sSelPage == FREE_PAGE_COMMON) ? 3 : 2;
+}
+
 static void freeDrawSelectScreen(s32 failed) {
     Camera* camera = D_80362690->unkC[D_80362690->unk9C].unk70;
-    const char* values[FREE_ROWS];
-    const char* labels[FREE_ROWS];
+    const char* values[FREE_MAX_ROWS];
+    const char* labels[FREE_MAX_ROWS];
+    const char* title = freeText("FREE PLAY", "FREIES SPIEL", "VOL LIBRE");
+    const char* keys;
+    s32 player = sSelPage - 1;
+    s32 rows = freePageRows();
+    u8 tr = 0x00;
+    u8 tg = 0xFF;
     s32 row;
 
-    labels[0] = freeText("Island", "Insel", "Ile");
-    labels[1] = freeText("Vehicle", "Fahrzeug", "Engin");
-    labels[2] = freeText("Pilot", "Pilot", "Pilote");
-    labels[3] = freeText("On crash", "Bei Absturz", "En cas de choc");
-    values[0] = freeIslandName(sSelIsland);
-    values[1] = freeVehicleName(sVehicles[sSelVehicle]);
-    values[2] = splitPilotName(sPilots[sSelPilot]);
-    values[3] = sSelCrashContinue ? freeText("Fly on", "Weiterfliegen", "Continuer")
-                                  : freeText("Restart", "Neustart", "Recommencer");
+    if (sSelPage == FREE_PAGE_COMMON) {
+        labels[0] = freeText("Island", "Insel", "Ile");
+        labels[1] = freeText("Players", "Spieler", "Joueurs");
+        labels[2] = freeText("On crash", "Bei Absturz", "En cas de choc");
+        values[0] = freeIslandName(sSelIsland);
+        values[1] = (sSelPlayers == 2) ? "2" : "1";
+        values[2] = sSelCrashContinue ? freeText("Fly on", "Weiterfliegen", "Continuer")
+                                      : freeText("Restart", "Neustart", "Recommencer");
+        keys = freeText("A Next   B Back", "A Weiter   B Titel", "A Suite   B Retour");
+    } else {
+        labels[0] = freeText("Vehicle", "Fahrzeug", "Engin");
+        labels[1] = freeText("Pilot", "Pilot", "Pilote");
+        values[0] = freeVehicleName(sVehicles[sSelVehicle[player]]);
+        values[1] = splitPilotName(sPilots[sSelPilot[player]]);
+        if (sSelPlayers == 2) {
+            title = (player == 0) ? freeText("PLAYER 1", "SPIELER 1", "JOUEUR 1")
+                                  : freeText("PLAYER 2", "SPIELER 2", "JOUEUR 2");
+            tr = (player == 0) ? 0xFF : 0x00;
+            tg = (player == 0) ? 0x55 : 0xFF;
+        }
+        keys = (sSelPage < sSelPlayers) ? freeText("A Next   B Back", "A Weiter   B Zurueck", "A Suite   B Retour")
+                                        : freeText("A Start   B Back", "A Start   B Zurueck", "A Depart   B Retour");
+    }
 
     uvGfxBegin();
     uvChan_80204FC4(camera->unk22C);
@@ -245,8 +355,8 @@ static void freeDrawSelectScreen(s32 failed) {
     freeBeginBoxes();
     splitDrawBoxFill(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, 0x00, 0x06, 0x12, 0x9C);
     splitDrawBoxFill(18, 201, 302, 228, 0x0C, 0x16, 0x2E, 0xE2);
-    splitDrawBoxBorder(18, 201, 302, 228, 2, 0x00, 0xFF, 0xFF, 0xFF);
-    for (row = 0; row < FREE_ROWS; row++) {
+    splitDrawBoxBorder(18, 201, 302, 228, 2, tr, tg, 0xFF, 0xFF);
+    for (row = 0; row < rows; row++) {
         s32 y0 = FREE_ROW_Y(row);
         s32 y1 = y0 + FREE_ROW_HEIGHT;
 
@@ -261,8 +371,8 @@ static void freeDrawSelectScreen(s32 failed) {
     splitDrawBoxFill(18, 12, 302, 36, 0x08, 0x0C, 0x18, 0xD8);
     func_803141E4();
 
-    splitPrintBoldCentered(160, 205, freeText("FREE PLAY", "FREIES SPIEL", "VOL LIBRE"), 0x00, 0xFF, 0xFF, 0xFF);
-    for (row = 0; row < FREE_ROWS; row++) {
+    splitPrintBoldCentered(160, 205, title, tr, tg, 0xFF, 0xFF);
+    for (row = 0; row < rows; row++) {
         s32 y0 = FREE_ROW_Y(row);
 
         splitPrintBoldCentered(160, y0 + 19, labels[row], 0x98, 0xB0, 0xCC, 0xFF);
@@ -273,17 +383,36 @@ static void freeDrawSelectScreen(s32 failed) {
         splitPrintBoldCentered(160, 15, freeText("Not available", "Nicht verfuegbar", "Indisponible"), 0xFF, 0x55,
                                0x55, 0xFF);
     } else {
-        splitPrintBoldCentered(160, 15, freeText("A Start   B Back", "A Start   B Titel", "A Depart   B Retour"),
-                               0xFF, 0xE6, 0x50, 0xFF);
+        splitPrintBoldCentered(160, 15, keys, 0xFF, 0xE6, 0x50, 0xFF);
     }
     uvFontGenDlist();
     uvGfxEnd();
+}
+
+static void freeChangeValue(s32 step) {
+    s32 player = sSelPage - 1;
+
+    if (sSelPage == FREE_PAGE_COMMON) {
+        if (sSelRow == 0) {
+            sSelIsland = (sSelIsland + step + FREE_ISLANDS) % FREE_ISLANDS;
+        } else if (sSelRow == 1) {
+            sSelPlayers = (sSelPlayers == 1) ? 2 : 1;
+        } else {
+            sSelCrashContinue ^= 1;
+        }
+    } else if (sSelRow == 0) {
+        sSelVehicle[player] = (sSelVehicle[player] + step + FREE_VEHICLES) % FREE_VEHICLES;
+    } else {
+        sSelPilot[player] = (sSelPilot[player] + step + FREE_PILOTS) % FREE_PILOTS;
+    }
 }
 
 s32 freeplayRunSelectScreen(void) {
     s32 stickLock = 1;
     s32 failed = 0;
 
+    sSelPage = FREE_PAGE_COMMON;
+    sSelRow = 0;
     while (TRUE) {
         f32 sx;
         f32 sy;
@@ -303,46 +432,77 @@ s32 freeplayRunSelectScreen(void) {
             stickLock = 0;
         }
 
-        if ((sy > 0.55f && !stickLock) || (press & U_JPAD)) {
-            sSelRow = (sSelRow + FREE_ROWS - 1) % FREE_ROWS;
+        // The D-pad may be bound to the stick as well: one press is one step.
+        if ((press & U_JPAD) || (sy > 0.55f && !stickLock)) {
+            sSelRow = (sSelRow + freePageRows() - 1) % freePageRows();
             stickLock = 1;
             sndPlaySfx(SFX_UI_MOVE_CHIME);
-        } else if ((sy < -0.55f && !stickLock) || (press & D_JPAD)) {
-            sSelRow = (sSelRow + 1) % FREE_ROWS;
+        } else if ((press & D_JPAD) || (sy < -0.55f && !stickLock)) {
+            sSelRow = (sSelRow + 1) % freePageRows();
             stickLock = 1;
             sndPlaySfx(SFX_UI_MOVE_CHIME);
-        } else if ((sx > 0.55f && !stickLock) || (press & R_JPAD)) {
+        } else if ((press & R_JPAD) || (sx > 0.55f && !stickLock)) {
             step = 1;
             stickLock = 1;
-        } else if ((sx < -0.55f && !stickLock) || (press & L_JPAD)) {
+        } else if ((press & L_JPAD) || (sx < -0.55f && !stickLock)) {
             step = -1;
             stickLock = 1;
         } else if (press & (A_BUTTON | START_BUTTON)) {
             sndPlaySfx(SFX_UI_CONFIRM);
-            if (freeStartFlight()) {
+            if (sSelPage < sSelPlayers) {
+                sSelPage++;
+                sSelRow = 0;
+            } else if (freeStartFlight()) {
                 return TRUE;
+            } else {
+                failed = 1;
             }
-            failed = 1;
         } else if (press & B_BUTTON) {
             sndPlaySfx(SFX_UI_CANCEL);
-            return FALSE;
+            if (sSelPage == FREE_PAGE_COMMON) {
+                return FALSE;
+            }
+            sSelPage--;
+            sSelRow = 0;
+            failed = 0;
         }
 
         if (step != 0) {
             failed = 0;
             sndPlaySfx(SFX_UI_MOVE_CHIME);
-            if (sSelRow == 0) {
-                sSelIsland = (sSelIsland + step + FREE_ISLANDS) % FREE_ISLANDS;
-            } else if (sSelRow == 1) {
-                sSelVehicle = (sSelVehicle + step + FREE_VEHICLES) % FREE_VEHICLES;
-            } else if (sSelRow == 2) {
-                sSelPilot = (sSelPilot + step + FREE_PILOTS) % FREE_PILOTS;
-            } else {
-                sSelCrashContinue ^= 1;
-            }
+            freeChangeValue(step);
         }
 
         freeDrawSelectScreen(failed);
+    }
+}
+
+// The start pad of one player, read from the flight test that gives it.
+static void freeReadStartPad(s32 player) {
+    u16 map;
+    u16 terraId;
+    u16 envId;
+    TaskTPAD* tpad;
+    TaskLPAD* lpad;
+
+    taskInitTest(sPlayerCls[player], sPlayerTaskVehicle[player], sPlayerTest[player], &map, &terraId, &envId);
+    if (taskGetTPAD(&tpad) <= 0) {
+        return;
+    }
+    freeCopy(&sStartPad[player], &tpad[0], sizeof(TaskTPAD));
+    // A hang glider start lies far from its landing pad: jump out above the pad.
+    if (sPlayerVehicle[player] == VEHICLE_SKY_DIVING && sPlayerTaskVehicle[player] != VEHICLE_SKY_DIVING &&
+        taskGetLPAD(&lpad) > 0) {
+        sStartPad[player].pos.x = lpad[0].pos.x;
+        sStartPad[player].pos.y = lpad[0].pos.y;
+    }
+}
+
+static void freeUseStartPad(s32 player) {
+    TaskTPAD* tpad;
+
+    if (taskGetTPAD(&tpad) > 0) {
+        freeCopy(&tpad[0], &sStartPad[player], sizeof(TaskTPAD));
     }
 }
 
@@ -351,19 +511,13 @@ s32 freeplayRunSelectScreen(void) {
 // resets what an earlier flight test left behind.
 void freeplayInitTask(Unk80362690* arg0, Unk80362690_Unk0* slot) {
     TaskObjects* task;
+    s32 p;
 
-    taskInitTest(slot->cls, sTaskVehicle, slot->test, &arg0->map, &arg0->terraId, &arg0->envId);
-
-    // A hang glider start lies far from its landing pad: jump out above the pad.
-    if (slot->veh == VEHICLE_SKY_DIVING && sTaskVehicle != VEHICLE_SKY_DIVING) {
-        TaskTPAD* tpad;
-        TaskLPAD* lpad;
-
-        if (taskGetTPAD(&tpad) > 0 && taskGetLPAD(&lpad) > 0) {
-            tpad[0].pos.x = lpad[0].pos.x;
-            tpad[0].pos.y = lpad[0].pos.y;
-        }
+    for (p = 0; p < sPlayers; p++) {
+        freeReadStartPad(p);
     }
+    taskInitTest(slot->cls, sTaskVehicle, slot->test, &arg0->map, &arg0->terraId, &arg0->envId);
+    freeUseStartPad(0);
 
     task = (TaskObjects*)((u8*)taskGet_80345C80() - __builtin_offsetof(TaskObjects, comm.unk48));
     task->comm.countRNGS = 0;
@@ -381,21 +535,158 @@ void freeplayAfterTaskLoad(Unk80362690* arg0) {
     bonusDeinit();
     // The state of a finished task: no goals, no "land now", no time limit.
     arg0->unkA0 = 0;
-    sEndTime = -1.0f;
-    sHitTime = -1.0f;
+    freeResetTimers();
+}
+
+void freeplayPlayerSetup(Unk80362690_Unk0* slot, s32 player) {
+    slot->veh = sPlayerVehicle[player];
+    slot->pilot = sPlayerPilot[player];
+    freeUseStartPad(player);
+}
+
+s32 freeplayStartsClose(void) {
+    f32 dx = sStartPad[1].pos.x - sStartPad[0].pos.x;
+    f32 dy = sStartPad[1].pos.y - sStartPad[0].pos.y;
+    f32 dz = sStartPad[1].pos.z - sStartPad[0].pos.z;
+
+    return (dx * dx) + (dy * dy) + (dz * dz) < (8.0f * 8.0f);
+}
+
+void freeplaySplitReady(Unk80362690* arg0) {
+    s32 p;
+
+    // Sky divers skip the formation. Done before the contexts are kept, because
+    // it loads the world below, which happens only once.
+    for (p = 0; p < FREE_PLAYERS; p++) {
+        Unk80362690_Unk0* slot;
+
+        pw64_player_switch(p);
+        slot = &arg0->unkC[0];
+        if (slot->veh == VEHICLE_SKY_DIVING) {
+            D_80367700 = (SkyDivingData*)slot->vehicleData;
+            skydivingBelow(D_80367700);
+        }
+    }
+    for (p = 0; p < FREE_PLAYERS; p++) {
+        Unk80362690_Unk0* slot;
+
+        pw64_player_switch(p);
+        slot = &arg0->unkC[0];
+        freeCopy(sKeptVehicle[p], slot->vehicleData, FREE_VEHICLE_DATA_SIZE);
+        freeCopy(&sKeptCamera[p], slot->unk70, sizeof(Camera));
+        pw64_player_keep(p);
+    }
+    pw64_player_switch(0);
+}
+
+static void freeDropSmoke(s16* smokeId, s16 none) {
+    if (*smokeId >= 0 && *smokeId != 0xFF) {
+        smokeDelete(*smokeId);
+    }
+    *smokeId = none;
+}
+
+// The models a vehicle starts with (a crash or a parachute swaps them).
+static void freeResetModel(Unk80362690_Unk0* slot) {
+    switch (slot->veh) {
+    case VEHICLE_HANG_GLIDER: {
+        HangGliderData* hg = (HangGliderData*)slot->vehicleData;
+
+        uvDobjModel(hg->objId, hg->modelId);
+        uvDobjState(hg->objId, hg->unk2);
+        func_802CAA90(hg->objId);
+        break;
+    }
+    case VEHICLE_ROCKET_BELT: {
+        RocketBeltData* rb = (RocketBeltData*)slot->vehicleData;
+
+        uvDobjModel(rb->objId, rb->modelId);
+        uvDobjState(rb->objId, rb->unk2);
+        break;
+    }
+    case VEHICLE_SKY_DIVING: {
+        SkyDivingData* sd = (SkyDivingData*)slot->vehicleData;
+
+        uvDobjModel(sd->objId, sd->unk1C0);
+        uvDobjState(sd->objId, sd->unk2);
+        break;
+    }
+    case VEHICLE_JUMBLE_HOPPER: {
+        JumbleHopperData* jh = (JumbleHopperData*)slot->vehicleData;
+
+        uvDobjModel(jh->objId, jh->modelId);
+        uvDobjState(jh->objId, jh->unk2);
+        break;
+    }
+    case VEHICLE_BIRDMAN: {
+        BirdmanData* bm = (BirdmanData*)slot->vehicleData;
+
+        uvDobjModel(bm->objId, bm->unk3F4);
+        uvDobjState(bm->objId, bm->unk2);
+        break;
+    }
+    }
+}
+
+void freeplayPlayerRestart(Unk80362690* arg0, s32 player) {
+    Unk80362690_Unk0* slot;
+
+    pw64_player_switch(player);
+    slot = &arg0->unkC[0];
+
+    // End what the flight left in the world before its handles are forgotten.
+    freeDropSmoke(&slot->smokeId, -1);
+    switch (slot->veh) {
+    case VEHICLE_HANG_GLIDER:
+        D_803676F0 = (HangGliderData*)slot->vehicleData;
+        hangGliderEnterLeave(D_803676F0);
+        break;
+    case VEHICLE_GYROCOPTER:
+        D_803676F4 = (GyrocopterData*)slot->vehicleData;
+        freeDropSmoke(&D_803676F4->unk94, 0xFF);
+        freeDropSmoke(&D_803676F4->unk96, 0xFF);
+        freeDropSmoke(&D_803676F4->unk98, 0xFF);
+        freeDropSmoke(&D_803676F4->unk9A, 0xFF);
+        gyrocopterEnterLeave(D_803676F4);
+        break;
+    case VEHICLE_ROCKET_BELT:
+        D_803676F8 = (RocketBeltData*)slot->vehicleData;
+        rocketBeltEnterLeave(D_803676F8);
+        break;
+    case VEHICLE_JUMBLE_HOPPER:
+        D_80367708 = (JumbleHopperData*)slot->vehicleData;
+        jumbleHopperEnterLeave(D_80367708);
+        break;
+    case VEHICLE_BIRDMAN:
+        D_80367704 = (BirdmanData*)slot->vehicleData;
+        birdEnterLeave(D_80367704);
+        break;
+    // Not for the sky diver: it would unload the landing pads for both players.
+    }
+
+    freeCopy(slot->vehicleData, sKeptVehicle[player], FREE_VEHICLE_DATA_SIZE);
+    freeCopy(slot->unk70, &sKeptCamera[player], sizeof(Camera));
+    pw64_player_reset(player);
+    slot = &arg0->unkC[0];
+    func_8032B508(slot->unk74);
+    freeResetModel(slot);
+
+    sEndTime[player] = -1.0f;
+    sHitTime[player] = -1.0f;
+    sStartTime[player] = D_8034F850;
 }
 
 static s32 freeRestart(Unk80362690* arg0) {
     func_8032D51C(0);
     func_802ECE94(arg0);
-    sEndTime = -1.0f;
-    sHitTime = -1.0f;
+    freeResetTimers();
     return GAME_STATE_TEST_SETUP;
 }
 
 static s32 freeLeave(Unk80362690* arg0, s32 reopen) {
     func_8032D51C(0);
     func_802ECE94(arg0);
+    pw64_set_split_enabled(0);
     sReopen = reopen;
     // Title menu at once, without the intro flight.
     func_80344258(0);
@@ -542,9 +833,9 @@ static s32 freeFlightOver(Unk80362690_Unk0* slot) {
     return FALSE;
 }
 
-static void freeBeginEnd(Unk80362690_Unk0* slot) {
-    sEndTime = 0.0f;
-    sEndLanded = (slot->unkA == 3);
+static void freeBeginEnd(Unk80362690_Unk0* slot, s32 player) {
+    sEndTime[player] = 0.0f;
+    sEndLanded[player] = (slot->unkA == 3);
     if (slot->unk79 != 0) {
         switch (slot->veh) {
         case VEHICLE_HANG_GLIDER:
@@ -568,25 +859,25 @@ static void freeBeginEnd(Unk80362690_Unk0* slot) {
 }
 
 // Camera and animation after the end of a flight, as on the results screen.
-static void freeEndFrame(Unk80362690_Unk0* slot) {
+static void freeEndFrame(Unk80362690_Unk0* slot, s32 player) {
     switch (slot->veh) {
     case VEHICLE_HANG_GLIDER:
-        func_802EEB00((HangGliderData*)slot->vehicleData, sEndLanded);
+        func_802EEB00((HangGliderData*)slot->vehicleData, sEndLanded[player]);
         break;
     case VEHICLE_GYROCOPTER:
-        func_802F56B4((GyrocopterData*)slot->vehicleData, sEndLanded);
+        func_802F56B4((GyrocopterData*)slot->vehicleData, sEndLanded[player]);
         break;
     case VEHICLE_ROCKET_BELT:
-        func_803273C8((RocketBeltData*)slot->vehicleData, sEndLanded);
+        func_803273C8((RocketBeltData*)slot->vehicleData, sEndLanded[player]);
         break;
     case VEHICLE_SKY_DIVING:
         skydivingMovementFrame((SkyDivingData*)slot->vehicleData, GAME_STATE_RESULTS);
         break;
     case VEHICLE_BIRDMAN:
-        bird_802CEB68((BirdmanData*)slot->vehicleData, sEndLanded);
+        bird_802CEB68((BirdmanData*)slot->vehicleData, sEndLanded[player]);
         break;
     }
-    sEndTime += D_8034F854;
+    sEndTime[player] += D_8034F854;
 }
 
 enum FreePauseChoice {
@@ -650,25 +941,51 @@ static s32 freePauseMenu(Unk80362690* arg0) {
     return choice;
 }
 
-// Pause during flight. Returns the next state.
-static s32 freePause(Unk80362690* arg0, Unk80362690_Unk0* slot) {
-    GyrocopterData* gyro = (GyrocopterData*)slot->vehicleData;
-    s32 usingFuel = 0;
-    f32 gyroUnkE8 = 0.0f;
-    f32 gyroUnkF0 = 0.0f;
+// Holds or releases the gyrocopters of all players for the pause.
+static void freeHoldGyros(Unk80362690* arg0, s32 hold) {
+    static s32 sUsingFuel[FREE_PLAYERS];
+    static f32 sUnkE8[FREE_PLAYERS];
+    static f32 sUnkF0[FREE_PLAYERS];
+    s32 p;
+
+    for (p = 0; p < sPlayers; p++) {
+        Unk80362690_Unk0* slot;
+        GyrocopterData* gyro;
+
+        if (sPlayers > 1) {
+            pw64_player_switch(p);
+        }
+        slot = &arg0->unkC[arg0->unk9C];
+        if (slot->veh != VEHICLE_GYROCOPTER) {
+            continue;
+        }
+        gyro = (GyrocopterData*)slot->vehicleData;
+        if (hold) {
+            sUsingFuel[p] = gyro->usingFuel;
+            sUnkE8[p] = gyro->unkE8;
+            sUnkF0[p] = gyro->unkF0;
+            gyro->usingFuel = FALSE;
+            gyro->unkE8 = 0.0f;
+            gyro->unkF0 = 0.0f;
+        } else {
+            gyro->usingFuel = sUsingFuel[p];
+            gyro->unkE8 = sUnkE8[p];
+            gyro->unkF0 = sUnkF0[p];
+        }
+        func_802F50CC(gyro);
+    }
+    if (sPlayers > 1) {
+        pw64_player_switch(0);
+    }
+}
+
+// Pause during flight, opened by player 1. Returns the next state.
+s32 freeplayPause(Unk80362690* arg0) {
     s32 gameState = GAME_STATE_TEST_UPDATE;
     f32 gameTime;
     s32 choice;
 
-    if (slot->veh == VEHICLE_GYROCOPTER) {
-        usingFuel = gyro->usingFuel;
-        gyroUnkE8 = gyro->unkE8;
-        gyroUnkF0 = gyro->unkF0;
-        gyro->usingFuel = FALSE;
-        gyro->unkE8 = 0.0f;
-        gyro->unkF0 = 0.0f;
-        func_802F50CC(gyro);
-    }
+    freeHoldGyros(arg0, TRUE);
     uvEventPost(0x12, 0);
     gameTime = D_8034F850;
     sndSetMusicState(MUS_STATE_PAUSE_MENU);
@@ -693,16 +1010,49 @@ static s32 freePause(Unk80362690* arg0, Unk80362690_Unk0* slot) {
     sndSetMusicState(MUS_STATE_PAUSE_EXIT);
     D_8034F850 = gameTime;
     uvEventPost(0x13, 0);
-    // The vehicle is gone after a restart or after leaving.
-    if (gameState == GAME_STATE_TEST_UPDATE && slot->veh == VEHICLE_GYROCOPTER) {
-        gyro->usingFuel = usingFuel;
-        gyro->unkE8 = gyroUnkE8;
-        gyro->unkF0 = gyroUnkF0;
-        func_802F50CC(gyro);
+    // The vehicles are gone after a restart or after leaving.
+    if (gameState == GAME_STATE_TEST_UPDATE) {
+        freeHoldGyros(arg0, FALSE);
     }
     return gameState;
 }
 
+s32 freeplayWantsPause(Unk80362690* arg0) {
+    Unk80362690_Unk0* slot = &arg0->unkC[arg0->unk9C];
+
+    return sEndTime[0] < 0.0f && sHitTime[0] < 0.0f && (demoButtonPress(arg0->unk9C, START_BUTTON) != 0) &&
+           (demoButtonCheck(arg0->unk9C, A_BUTTON) == 0) && (slot->unkA != 3) && (slot->unkA != 4);
+}
+
+s32 freeplayPlayerFrame(Unk80362690* arg0, Unk80362690_Unk0* slot, s32 player) {
+    if (sEndTime[player] < 0.0f) {
+        s32 flying = (slot->unkA == 1); // not already landed or going down
+
+        if (freeMovementFrame(arg0, slot) && flying && !sSelCrashContinue && sHitTime[player] < 0.0f &&
+            D_8034F850 - sStartTime[player] > FREE_HIT_GRACE) {
+            sHitTime[player] = 0.0f;
+        }
+        if (freeFlightOver(slot)) {
+            freeBeginEnd(slot, player);
+        }
+    } else {
+        freeEndFrame(slot, player);
+        if (sEndTime[player] >= FREE_END_SECONDS ||
+            (sEndTime[player] >= FREE_END_SKIP_AFTER && demoButtonPress(arg0->unk9C, A_BUTTON | START_BUTTON) != 0)) {
+            return TRUE;
+        }
+    }
+
+    if (sHitTime[player] >= 0.0f) {
+        sHitTime[player] += D_8034F854;
+        if (sHitTime[player] >= FREE_HIT_SECONDS) {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+// One frame with a single player.
 s32 freeplayUpdate(Unk80362690* arg0) {
     Unk80362690_Unk0* slot = &arg0->unkC[arg0->unk9C];
 
@@ -714,29 +1064,8 @@ s32 freeplayUpdate(Unk80362690* arg0) {
     func_802F89A0(D_80362E88);
     windObjFrameUpdate();
 
-    if (sEndTime < 0.0f) {
-        s32 flying = (slot->unkA == 1); // not already landed or going down
-
-        if (freeMovementFrame(arg0, slot) && flying && !sSelCrashContinue && sHitTime < 0.0f &&
-            D_8034F850 > FREE_HIT_GRACE) {
-            sHitTime = 0.0f;
-        }
-        if (freeFlightOver(slot)) {
-            freeBeginEnd(slot);
-        }
-    } else {
-        freeEndFrame(slot);
-        if (sEndTime >= FREE_END_SECONDS ||
-            (sEndTime >= FREE_END_SKIP_AFTER && demoButtonPress(arg0->unk9C, A_BUTTON | START_BUTTON) != 0)) {
-            return freeRestart(arg0);
-        }
-    }
-
-    if (sHitTime >= 0.0f) {
-        sHitTime += D_8034F854;
-        if (sHitTime >= FREE_HIT_SECONDS) {
-            return freeRestart(arg0);
-        }
+    if (freeplayPlayerFrame(arg0, slot, 0)) {
+        return freeRestart(arg0);
     }
 
     uvEventPost(0x16, 0);
@@ -747,9 +1076,8 @@ s32 freeplayUpdate(Unk80362690* arg0) {
     uvGfxEnd();
     func_80313D74();
 
-    if (sEndTime < 0.0f && sHitTime < 0.0f && (demoButtonPress(arg0->unk9C, START_BUTTON) != 0) &&
-        (demoButtonCheck(arg0->unk9C, A_BUTTON) == 0) && (slot->unkA != 3) && (slot->unkA != 4)) {
-        return freePause(arg0, slot);
+    if (freeplayWantsPause(arg0)) {
+        return freeplayPause(arg0);
     }
     return GAME_STATE_TEST_UPDATE;
 }

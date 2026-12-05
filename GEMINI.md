@@ -269,7 +269,8 @@ Absturz-Einstellung und Paket 1b (**übersetzt und gebunden, nicht gespielt**):
 - Ohne eigene Aufgabe: Fallschirm/Little States nutzt eine Drachen-Aufgabe
   (Absprung über deren Landeplatz), Jumble Hopper/Ever-Frost eine
   Raketenrucksack-Aufgabe. Werte kommen zur Laufzeit aus der ROM.
-- Auf `nightly` zum Testen: **nicht nach `main`**, bevor der Inhaber bestätigt.
+- Auf `nightly` zum Testen: **nicht nach `main`**, bevor der Inhaber bestätigt
+  (gilt auch für die folgenden Abschnitte).
 
 Eingabe im 2-Spieler-Betrieb (05.12.2026, **nicht gespielt**):
 
@@ -279,6 +280,27 @@ Eingabe im 2-Spieler-Betrieb (05.12.2026, **nicht gespielt**):
 - Getrennt gelesen wird nur noch im laufenden 2-Spieler-Flug am selben Gerät
   (`pw64_split_pads`). In Menüs, Ergebnisbild und online liest P1 wie allein.
   Das Pausemenü im Splitscreen-Flug zählt noch zum Flug.
+
+Paket 2a: zu zweit am selben Gerät (05.12.2026, **übersetzt und gebunden, nicht
+gespielt**):
+
+- Auswahl in Seiten: Insel, Spieler (1/2), Bei Absturz; danach je Spieler
+  Fahrzeug und Pilot. A weiter/Start, B zurück. „2 Spieler“ gilt unabhängig vom
+  Titelmenüpunkt; beim Verlassen wird Splitscreen wieder abgeschaltet.
+- Verschiedene Fahrzeuge: Startplatz je Spieler wird aus „seiner“ Aufgabe
+  gelesen und vor `LoadLevel`/`EnterLeave` nach `TPAD[0]` geschrieben. Wetter,
+  Thermik und Landeplätze kommen aus **einer** Aufgabe (Spieler 1; Spieler 2,
+  wenn nur er Drachen fliegt oder Spieler 1 Fallschirm springt). Für das zweite
+  Fahrzeug werden `0x1B` (Drachen/Birdman) und `levelComputeAppend` nachgeladen.
+  Ob der Speicher bei jeder Kombination reicht, ist ungeprüft.
+- Eigene Bildschleife `splitFreeUpdate`; jeder landet, stürzt und startet für sich
+  neu. Dafür werden nach dem Aufbau Fahrzeugdaten, Kamera und der Spielerkontext
+  gemerkt (`pw64_player_keep`/`pw64_player_reset` im Host). Vor dem Zurücksetzen
+  `EnterLeave` und Rauch löschen; beim Fallschirm kein `EnterLeave`, weil das die
+  Landeplätze für beide entladen würde (`skydivingBelow` läuft schon im Aufbau).
+- Kollision nach der Splitscreen-Einstellung, nach einem Neustart 2 s Schonzeit.
+  Pause nur Spieler 1; „Neustart“ im Menü startet beide.
+- Online ist offen (Paket 2b).
 
 ## Als Nächstes
 

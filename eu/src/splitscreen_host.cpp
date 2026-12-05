@@ -10,6 +10,8 @@
 //   - pw64_players_sync()      -> snapshots current live RDRAM regions into both slots (active = 0)
 //   - pw64_active_player()     -> v0 = currently active player slot (0 or 1)
 //   - pw64_split_pads(sep)     -> sep != 0: read one pad per player (2P flight)
+//   - pw64_player_keep(idx)    -> keeps a copy of the slot as it is now
+//   - pw64_player_reset(idx)   -> puts the kept copy back (free play restart of one player)
 
 #include "pw64/splitscreen.h"
 
@@ -115,6 +117,9 @@ constexpr size_t kTotalSwapBytes = compute_total_swap_bytes();
 constexpr int kMaxPlayers = 2;
 
 std::array<std::array<uint8_t, kTotalSwapBytes>, kMaxPlayers> g_player_slots{};
+// Each player's context as it was right after the start (free play restarts one player).
+std::array<std::array<uint8_t, kTotalSwapBytes>, kMaxPlayers> g_start_slots{};
+std::array<bool, kMaxPlayers> g_start_kept{};
 bool g_slots_initialized = false;
 int g_active_player = 0;
 
@@ -327,6 +332,7 @@ void pw64_players_sync(uint8_t* rdram, recomp_context* ctx) {
     pw64::splitscreen::g_player_slots[1] = pw64::splitscreen::g_player_slots[0];
     pw64::splitscreen::g_active_player = 0;
     pw64::splitscreen::g_slots_initialized = true;
+    pw64::splitscreen::g_start_kept = {};
 }
 
 void pw64_player_switch(uint8_t* rdram, recomp_context* ctx) {
@@ -346,6 +352,32 @@ void pw64_player_switch(uint8_t* rdram, recomp_context* ctx) {
     pw64::splitscreen::save_live_to_slot(rdram, pw64::splitscreen::g_active_player);
     pw64::splitscreen::load_slot_to_live(rdram, target);
     pw64::splitscreen::g_active_player = target;
+}
+
+// Keep a copy of a player's context, to go back to it with pw64_player_reset().
+void pw64_player_keep(uint8_t* rdram, recomp_context* ctx) {
+    namespace split = pw64::splitscreen;
+    const int target = static_cast<int>(ctx->r4);
+    if (!split::g_slots_initialized || target < 0 || target >= split::kMaxPlayers) {
+        return;
+    }
+    if (target == split::g_active_player) {
+        split::save_live_to_slot(rdram, target);
+    }
+    split::g_start_slots[target] = split::g_player_slots[target];
+    split::g_start_kept[target] = true;
+}
+
+void pw64_player_reset(uint8_t* rdram, recomp_context* ctx) {
+    namespace split = pw64::splitscreen;
+    const int target = static_cast<int>(ctx->r4);
+    if (target < 0 || target >= split::kMaxPlayers || !split::g_start_kept[target]) {
+        return;
+    }
+    split::g_player_slots[target] = split::g_start_slots[target];
+    if (target == split::g_active_player) {
+        split::load_slot_to_live(rdram, target);
+    }
 }
 
 void pw64_active_player(uint8_t* rdram, recomp_context* ctx) {

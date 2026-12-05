@@ -22,16 +22,38 @@ s32 freeplayOnTitleLoad(void);
 /* Returns 1 once if the pause menu asked for the selection screen. */
 s32 freeplayTakeReopen(void);
 
-/* Island, vehicle and pilot selection on the title screen. Returns 1 after the
- * flight has been set up (next state: GAME_STATE_TEST_SETUP), 0 on "back". */
+/* Selection on the title screen: island, number of players, then vehicle and
+ * pilot per player. Returns 1 after the flight has been set up (next state:
+ * GAME_STATE_TEST_SETUP), 0 on "back". */
 s32 freeplayRunSelectScreen(void);
+
+/* Number of players of the running flight (1 or 2), their pilots and vehicles. */
+s32 freeplayPlayers(void);
+u16 freeplayPilot(s32 player);
+u8 freeplayVehicle(s32 player);
 
 /* Hooks of gameUpdateStateTestSetup: after taskInitTest and after taskLoad. */
 void freeplayInitTask(Unk80362690* arg0, Unk80362690_Unk0* slot);
 void freeplayAfterTaskLoad(Unk80362690* arg0);
 
-/* One frame of GAME_STATE_TEST_UPDATE in free play. Returns the next state. */
+/* Two players, setup: before a player's vehicle is loaded (vehicle, pilot and
+ * start pad), whether the second one has to be moved aside, and when both are
+ * ready to fly. */
+void freeplayPlayerSetup(Unk80362690_Unk0* slot, s32 player);
+s32 freeplayStartsClose(void);
+void freeplaySplitReady(Unk80362690* arg0);
+
+/* One frame of GAME_STATE_TEST_UPDATE with a single player. Returns the next
+ * state. */
 s32 freeplayUpdate(Unk80362690* arg0);
+
+/* Parts of the frame loop. freeplayPlayerFrame moves one player (whose context
+ * is active) and returns 1 when this player has to start again. */
+s32 freeplayPlayerFrame(Unk80362690* arg0, Unk80362690_Unk0* slot, s32 player);
+void freeplayPlayerRestart(Unk80362690* arg0, s32 player);
+s32 freeplayFlying(s32 player);
+s32 freeplayWantsPause(Unk80362690* arg0);
+s32 freeplayPause(Unk80362690* arg0);
 
 /* Drawing and text helpers that live in splitscreen.c. */
 #define UI_LANG_EN 0

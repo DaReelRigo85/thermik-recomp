@@ -27,3 +27,7 @@ pw64_online_recv_state  = 0x8F00204C;
 pw64_online_send_event  = 0x8F002050;
 pw64_online_poll_event  = 0x8F002054;
 pw64_online_poll_key    = 0x8F002058;
+
+/* Free play: go back to one player's context as it was after the start. */
+pw64_player_keep        = 0x8F002060;
+pw64_player_reset       = 0x8F002064;

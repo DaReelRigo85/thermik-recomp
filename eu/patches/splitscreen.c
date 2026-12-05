@@ -681,15 +681,30 @@ RECOMP_PATCH s32 gameUpdateStateTestSetup(Unk80362690* arg0) {
     onlineRole = pw64_online_mode();
     wantSplit = ((onlineRole != ONLINE_ROLE_OFFLINE) || pw64_split_enabled()) &&
                 !arg0->unkA4 && (arg0->unkA2 == 0) && isSplitSupportedVehicle(temp_s0->veh);
+    if (gFreePlayActive) {
+        wantSplit = (freeplayPlayers() == 2);
+    }
     if (wantSplit) {
+        u8 veh2 = temp_s0->veh; // free play: the players choose their own
+
         splitEnsurePilots(temp_s0->pilot);
         if (onlineRole != ONLINE_ROLE_OFFLINE) {
             splitSyncOnlineLaunch(temp_s0);
         }
+        if (gFreePlayActive) {
+            sSplitPilot[0] = freeplayPilot(0);
+            sSplitPilot[1] = freeplayPilot(1);
+            veh2 = freeplayVehicle(1);
+        }
         temp_s0->pilot = sSplitPilot[0];
         levelLoad(arg0->map, (u8)sSplitPilot[0], temp_s0->veh, TRUE);
-        if (sSplitPilot[1] != sSplitPilot[0]) {
-            levelComputeAppend((u8)sSplitPilot[1], temp_s0->veh);
+        // What levelLoad() only loads for the first player's vehicle.
+        if (((veh2 == VEHICLE_HANG_GLIDER) || (veh2 == VEHICLE_BIRDMAN)) &&
+            (temp_s0->veh != VEHICLE_HANG_GLIDER) && (temp_s0->veh != VEHICLE_BIRDMAN)) {
+            uvLevelAppend(0x1B);
+        }
+        if ((sSplitPilot[1] != sSplitPilot[0]) || (veh2 != temp_s0->veh)) {
+            levelComputeAppend((u8)sSplitPilot[1], veh2);
         }
         splitResetStats(temp_s0->veh, temp_s0->cls, temp_s0->test);
     } else {
@@ -712,6 +727,8 @@ RECOMP_PATCH s32 gameUpdateStateTestSetup(Unk80362690* arg0) {
         u16 bgmId = BGM_HANG_GLIDER;
         u16 savedTerraId = arg0->terraId;
         u8 veh = temp_s0->veh;
+        u16 firstBgm = BGM_HANG_GLIDER;
+        f32 firstBlend = 0.0f;
         s32 p;
 
         // Snapshot clean pre-vehicle globals into both player slots.
@@ -730,13 +747,17 @@ RECOMP_PATCH s32 gameUpdateStateTestSetup(Unk80362690* arg0) {
                 temp_s0->unk70 = &sP2Camera;
                 temp_s0->unk74 = &sP2Results;
             }
+            if (gFreePlayActive) {
+                arg0->terraId = savedTerraId; // a sky diver before changes it
+                freeplayPlayerSetup(temp_s0, p);
+            }
             func_8034B5E0((u8)p, temp_s0->unk70);
             uvChanTerra((u8)p, savedTerraId);
             uvChanEnv((u8)p, arg0->envId);
 
             // Keep contIdx = 0 for both players so D_80362690->unkC[contIdx] never overflows!
             // Pad routing maps contIdx 0 -> pw64_active_player() while gSplitActive == 1.
-            switch (veh) {
+            switch (temp_s0->veh) {
             case VEHICLE_HANG_GLIDER:
                 D_803676F0 = (HangGliderData*)temp_s0->vehicleData;
                 hangGliderLoadLevel(0, temp_s0->pilot, D_803676F0, temp_s0->unk70);
@@ -796,7 +817,12 @@ RECOMP_PATCH s32 gameUpdateStateTestSetup(Unk80362690* arg0) {
             }
             applySplitViewport(temp_s0->unk70, p);
 
-            if (p == 1 && startMat != NULL) {
+            if (p == 0) {
+                firstBgm = bgmId;
+                firstBlend = sp28;
+            }
+
+            if (p == 1 && startMat != NULL && (!gFreePlayActive || freeplayStartsClose())) {
                 uvMat4Copy(&p2Start, startMat);
                 uvMat4LocalTranslate(&p2Start, p2OffsetX, 0.0f, 0.0f);
                 func_802EDDEC(&p2Start);
@@ -809,6 +835,12 @@ RECOMP_PATCH s32 gameUpdateStateTestSetup(Unk80362690* arg0) {
             camera_802D4DE8(temp_s0->unk70, 0);
             hudText_8031D8E0(EU_TEXT_START, 1.5f, 8.0f);
             func_8032B508(temp_s0->unk74);
+        }
+        // Music and fade-in follow the first player's vehicle.
+        bgmId = firstBgm;
+        sp28 = firstBlend;
+        if (gFreePlayActive) {
+            arg0->terraId = savedTerraId;
         }
 
         if (onlineRole != ONLINE_ROLE_OFFLINE) {
@@ -839,6 +871,9 @@ RECOMP_PATCH s32 gameUpdateStateTestSetup(Unk80362690* arg0) {
         sndSetMusicState(MUS_STATE_PLAY_SEQ);
         func_8033FCD0(veh);
         uvEventPost(0xB, 0);
+        if (gFreePlayActive) {
+            freeplaySplitReady(arg0);
+        }
         return GAME_STATE_TEST_UPDATE;
     }
 
@@ -1435,6 +1470,9 @@ static void splitUpdatePlayersAndCollision(Unk80362690* arg0) {
         if (sSplitPlayerValid[p]) {
             sSplitPlayerPos[p] = pos[p];
         }
+        if (gFreePlayActive && !freeplayFlying(p)) {
+            coll[p] = 0;
+        }
     }
 
     if (sSplitCollCooldown > 0.0f) {
@@ -1669,6 +1707,97 @@ static void splitRecordPlayerFinish(s32 p, Unk80362690_Unk0* sp6C) {
     } else {
         sSplitStats[p].status = SPLIT_STATUS_LANDED_OUT;
     }
+}
+
+// Renders both views into our large extended-RDRAM sub-display-list.
+static void splitRenderBothViews(Unk80362690* arg0) {
+    Gfx* savedHead;
+    Gfx* subDL;
+    s32 p;
+
+    uvGfxBegin();
+    subDL = sSplitDL[gGfxFbIndex];
+    gSPDisplayList(gGfxDisplayListHead++, subDL);
+    savedHead = gGfxDisplayListHead;
+    gGfxDisplayListHead = subDL;
+
+    for (p = 0; p < 2; p++) {
+        pw64_player_switch(p);
+        gSplitRenderPlayer = p;
+        func_8034B624(arg0->unkC[0].unk70);
+        // Draw the 2px center divider inside each half's framebuffer pair under a
+        // full-height wide scissor so RT64 sees a 4:3 fbPair.scissorRect (adjustRatio=true)
+        // for BOTH P1 and P2, keeping 2D HUD sprites/fonts unstretched in widescreen.
+        splitRenderDivider();
+    }
+    gSplitRenderPlayer = -1;
+
+    gSPEndDisplayList(gGfxDisplayListHead++);
+    gGfxDisplayListHead = savedHead;
+    uvGfxEnd();
+
+    pw64_player_switch(0);
+    func_80313D74();
+}
+
+// One frame of free play with two players on this machine. Each of them flies,
+// lands or crashes and starts again on their own.
+static s32 splitFreeUpdate(Unk80362690* arg0) {
+    Unk80362690_Unk0* slot;
+    f32 savedDt;
+    s32 p;
+
+    pw64_player_switch(0);
+    demoLogInput();
+    uvEventPost(0xE, 0);
+
+    proxAnimUpdate();
+    level_8030BD20();
+    env_802E15F0();
+    func_802F89A0(D_80362E88);
+    windObjFrameUpdate();
+
+    for (p = 0; p < 2; p++) {
+        pw64_player_switch(p);
+        slot = &arg0->unkC[0];
+        if (freeplayPlayerFrame(arg0, slot, p)) {
+            freeplayPlayerRestart(arg0, p);
+            // The first frame from the start, so that model and camera are set.
+            freeplayPlayerFrame(arg0, slot, p);
+            sSplitCollCooldown = 2.0f;
+        }
+        func_8033F6F8(&slot->unk2C, &slot->unk2C);
+    }
+
+    splitUpdatePlayersAndCollision(arg0);
+    uvEventPost(0x16, 0);
+
+    pw64_player_switch(0);
+    slot = &arg0->unkC[0];
+    taskFrameUpdate(&slot->unk2C, slot->unk20);
+
+    // The second player only needs the landing pads; the world ticked above.
+    pw64_player_switch(1);
+    slot = &arg0->unkC[0];
+    savedDt = D_8034F854;
+    D_8034F854 = 0.0f;
+    padsFrameUpdate(&slot->unk2C);
+    D_8034F854 = savedDt;
+
+    splitRenderBothViews(arg0);
+
+    // Pause menu (player 1), on the full screen.
+    if (freeplayWantsPause(arg0)) {
+        s32 gameState;
+
+        restoreFullViewport(arg0->unkC[0].unk70);
+        gameState = freeplayPause(arg0);
+        if (gameState == GAME_STATE_TEST_UPDATE) {
+            applySplitViewport(arg0->unkC[0].unk70, 0);
+        }
+        return gameState;
+    }
+    return GAME_STATE_TEST_UPDATE;
 }
 
 static s32 splitVehicleUpdate(Unk80362690* arg0) {
@@ -2024,30 +2153,7 @@ static s32 splitVehicleUpdate(Unk80362690* arg0) {
             gameState = GAME_STATE_RESULTS;
         }
 
-        // Render both views into our large extended-RDRAM sub-display-list
-        uvGfxBegin();
-        subDL = sSplitDL[gGfxFbIndex];
-        gSPDisplayList(gGfxDisplayListHead++, subDL);
-        savedHead = gGfxDisplayListHead;
-        gGfxDisplayListHead = subDL;
-
-        for (p = 0; p < 2; p++) {
-            pw64_player_switch(p);
-            gSplitRenderPlayer = p;
-            func_8034B624(arg0->unkC[0].unk70);
-            // Draw the 2px center divider inside each half's framebuffer pair under a
-            // full-height wide scissor so RT64 sees a 4:3 fbPair.scissorRect (adjustRatio=true)
-            // for BOTH P1 and P2, keeping 2D HUD sprites/fonts unstretched in widescreen.
-            splitRenderDivider();
-        }
-        gSplitRenderPlayer = -1;
-
-        gSPEndDisplayList(gGfxDisplayListHead++);
-        gGfxDisplayListHead = savedHead;
-        uvGfxEnd();
-
-        pw64_player_switch(0);
-        func_80313D74();
+        splitRenderBothViews(arg0);
     }
 
     // Pause menu (controlled by P1 START)
@@ -2187,6 +2293,9 @@ RECOMP_PATCH s32 gameUpdateStateTestUpdate(Unk80362690* arg0) {
     GyrocopterData* sp40;
 
     if (gSplitActive) {
+        if (gFreePlayActive) {
+            return splitFreeUpdate(arg0);
+        }
         if (arg0->unkC[0].veh == VEHICLE_CANNONBALL) {
             return cannonFrame802D7B7C(arg0);
         }
