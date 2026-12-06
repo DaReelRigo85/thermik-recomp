@@ -224,7 +224,7 @@ Wunsch des Projektinhabers: eigener Titelmenüpunkt „Freies Spiel“ (Insel
 erkunden, allein oder zu zweit, jeder mit eigenem Fahrzeug), Raketen für alle
 Fahrzeuge außer Cannonball, abschaltbares Duell auf Zielpunktzahl oder Zeit mit
 Gewinner. Pakete: 0 Vorprüfung, 1 Erkunden allein, 2 zu zweit, 3 Raketen,
-4 Duell, 5 Duell online, 6 Extras. Nach jedem Paket testet der Inhaber.
+4 Duell, 5 Duell online, 6 Extras. Der Inhaber testet am Ende alles zusammen.
 
 Paket 0:
 
@@ -354,6 +354,47 @@ Paket 3: Raketen (05.12.2026, **übersetzt und gebunden, nicht gespielt**):
 - Online noch ohne Raketen (L tut nichts; Abgleich ist Paket 5).
 - Ungeprüft: Lage der Anzeigen, Fadenkreuz je Fahrzeug, Trefferradius,
   Abschussgeräusch.
+
+Paket 4: Duell am selben Gerät (06.12.2026, **übersetzt und gebunden, nicht
+gespielt**):
+
+- Eigene Auswahlseite „Duell“ (Seite 1, nur bei 2 Spieler und für den Gastgeber
+  online): Modus Aus / Punkteziel / Zeit, Ziel 3–50 Treffer bzw. 1–15 Minuten.
+  Seitennummern: `FREE_PAGE_COMMON` 0, `FREE_PAGE_DUEL` 1, `FREE_PAGE_PLAYER1` 2
+  (Spieler 2 danach). Der Gast überspringt die Seite und sieht die Einstellung
+  des Gastgebers als Zeile.
+- Einstellung steht gepackt im Lobby-Wort `test`: Bit 0 „Bei Absturz“, Bits 4–5
+  Modus, Bits 8–15 Zahl (Treffer oder Minuten). So kommt sie ohne Relay-Änderung
+  zum Gast (`freeDuelPack`/`freeDuelUnpack`).
+- Ablauf in `freerockets.c`: Uhr läuft ab Flugbeginn (nicht in der Pause).
+  Sieger, sobald das Ziel erreicht ist und die Stände sich unterscheiden; nach
+  Ablauf der Zeit bei Gleichstand „Verlängerung“ bis zum nächsten Treffer.
+  Anzeige „TREFFER n/Ziel“ bzw. „TREFFER n  m:ss“ je Hälfte.
+- Ergebnismenü (`freePauseMenu` mit Sieger): Sieger-Zeile, Stand, dann Revanche
+  (nur am selben Gerät), Auswahl, Beenden. B schließt es nicht; die ersten 40
+  Bilder nehmen keine Eingabe an. Die Lage der Menüeinträge bei weniger als 5
+  Zeilen ist **ungeprüft** (Höhe aus `menuUtilRender`: Schrifthöhe 18 + 1).
+- Nicht umgesetzt: „Kollision im Duell standardmäßig aus“. Der Modus ist ein
+  Hostwert ohne Setter für Patches; es gilt die Splitscreen-Einstellung.
+
+Paket 5: Raketen und Duell online (06.12.2026, **übersetzt und gebunden, nicht
+gespielt**):
+
+- Jedes Gerät fliegt seine Raketen mit dem Spielcode und prüft Treffer selbst
+  (Schütze entscheidet). Treffer geht als Ereignis `ONLINE_EVENT_FREE_HIT` (a =
+  Flugnummer, b = Zähler der Treffer des Senders; Zähler dient dem Doppelfilter)
+  zum Getroffenen, der neu startet. Nur wer gerade fliegt und keinen Schutz hat,
+  lässt sich abschießen. Der Schütze sperrt den Gegner 5 s.
+- Pakete: die 21 Wörter ab `status` (im freien Spiel frei) tragen Punkte, Uhr,
+  Urteil und je Rakete 7 Wörter (Flag, Ort, Richtung). Der Empfänger startet
+  dafür eine Rakete seines „Launchers“ des Gegners und setzt die Matrix aus dem
+  Paket; Rauch, Glühen, Geländetreffer macht der Spielcode.
+- Der Gastgeber führt Uhr und Urteil (Wort 1 und 2); der Gast folgt. Das Urteil
+  steht in jedem Paket, geht also nicht verloren. Ergebnismenü online ohne
+  Revanche (Auswahl, Beenden); Auswahl holt den anderen über das vorhandene
+  Ereignis zurück.
+- Ungeprüft: Anzeige oben (y 212), Aussehen fremder Raketen, Verzögerung bei
+  Treffern, Verhalten bei Paketverlust.
 
 ## Als Nächstes
 

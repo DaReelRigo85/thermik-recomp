@@ -83,6 +83,18 @@ static s32 sAim[ROCKET_PLAYERS];
 static s32 sAimY[ROCKET_PLAYERS];
 static s32 sPlayers = 1;
 
+// Over the internet (see freerockets.h).
+#define ROCKET_WORDS 21 // what a state packet carries: score, clock, verdict, 2 x 7 per rocket
+#define ROCKET_WORD_ROCKET 3
+#define ROCKET_WORDS_PER_ROCKET 7
+#define ROCKET_REMOTE_COOLDOWN 5.0f // no second hit while the other one is shot down and starts again
+static u32 sRemoteWords[ROCKET_WORDS];
+static s32 sRemoteAlive = FALSE;  // the other one's packets are there
+static s32 sRemoteValid = FALSE;  // and say where it is
+static s32 sRemoteSlot[ROCKET_SLOTS]; // the other one's rocket i flies as slot sRemoteSlot[i] of its launcher
+static u32 sHitsSent = 0;
+static u32 sHitsSeen = 0;
+
 // The duel (see freerockets.h): what was chosen, and how it stands.
 static s32 sDuelMode = FREE_DUEL_OFF;
 static s32 sDuelValue = 0;
@@ -124,6 +136,16 @@ void freeRocketsReset(void) {
         sAim[p] = ROCKET_AIM_NONE;
         rocketMessage(p, ROCKET_MSG_HINT, ROCKET_HINT_SECONDS);
     }
+    for (i = 0; i < ROCKET_SLOTS; i++) {
+        sRemoteSlot[i] = -1;
+    }
+    for (i = 0; i < ROCKET_WORDS; i++) {
+        sRemoteWords[i] = 0;
+    }
+    sRemoteAlive = FALSE;
+    sRemoteValid = FALSE;
+    sHitsSent = 0;
+    sHitsSeen = 0;
     sDuelClock = 0.0f;
     sDuelResult = 0;
     sDuelOvertime = FALSE;
@@ -155,7 +177,7 @@ f32 freeDuelClock(void) {
 }
 
 // Has the duel been decided? A tie goes on until one of them scores.
-static void rocketDuelCheck(void) {
+static void rocketDuelCheck(s32 decide) {
     s32 a = sPoints[0];
     s32 b = sPoints[1];
     s32 over = FALSE;
@@ -170,7 +192,7 @@ static void rocketDuelCheck(void) {
             rocketMessage(1, ROCKET_MSG_OVERTIME, ROCKET_MESSAGE_SECONDS + 1.0f);
         }
     }
-    if (over) {
+    if (over && decide) {
         sDuelResult = (a > b) ? 1 : 2;
     }
 }
@@ -408,6 +430,18 @@ static s32 rocketPassed(const Vec3F* a, const Vec3F* b, const Vec3F* c, f32 radi
     return (ex * ex) + (ey * ey) + (ez * ez) < (radius * radius);
 }
 
+// A hit: the victim starts again. Over the internet the other machine is told.
+static void rocketHitVictim(s32 victim) {
+    if (freeplayOnline()) {
+        sHitsSent++;
+        pw64_online_send_event(ONLINE_EVENT_FREE_HIT, freeplayFlightId(), sHitsSent);
+        // Out of play for a while: shot down, and then the protection after the start.
+        sProtect[victim] = ROCKET_REMOTE_COOLDOWN;
+    } else {
+        freeplayShotDown(victim);
+    }
+}
+
 static void rocketCheckHits(s32 shooter, s32 victim) {
     GyrocopterData* rack = sRack[shooter];
     s32 i;
@@ -450,7 +484,7 @@ static void rocketCheckHits(s32 shooter, s32 victim) {
         sHittable[victim] = FALSE;
         sAim[victim] = ROCKET_AIM_NONE;
         sPoints[shooter]++;
-        freeplayShotDown(victim);
+        rocketHitVictim(victim);
         rocketMessage(shooter, ROCKET_MSG_HIT, ROCKET_MESSAGE_SECONDS);
         rocketMessage(victim, ROCKET_MSG_DOWN, ROCKET_MESSAGE_SECONDS + 0.5f);
     }
@@ -474,9 +508,259 @@ void freeRocketsFrame(Unk80362690* arg0, s32 players) {
         rocketCheckHits(1, 0);
         if (sDuelMode != FREE_DUEL_OFF && sDuelResult == 0) {
             sDuelClock += D_8034F854;
-            rocketDuelCheck();
+            rocketDuelCheck(TRUE);
         }
     }
+}
+
+// ---- over the internet ----------------------------------------------------
+// Every machine flies its own rockets with the game's code and looks for hits
+// itself: the shooter knows best what it aimed at. The other machine hears of a
+// hit in an event, sees the rockets of the other one as they are in its packets
+// and shows them with the same effects. The host keeps the clock and says who
+// won; the guest follows.
+
+typedef union {
+    f32 f;
+    u32 u;
+} RocketWord;
+
+static u32 rocketBits(f32 value) {
+    RocketWord w;
+
+    w.f = value;
+    return w.u;
+}
+
+static f32 rocketFloat(u32 bits) {
+    RocketWord w;
+
+    w.u = bits;
+    return w.f;
+}
+
+static f32 rocketRadiusOf(u32 veh) {
+    switch (veh) {
+    case VEHICLE_HANG_GLIDER:
+    case VEHICLE_GYROCOPTER:
+        return 3.2f;
+    case VEHICLE_BIRDMAN:
+        return 2.0f;
+    default:
+        return 1.6f;
+    }
+}
+
+void freeRocketsOnlineSend(u32* words) {
+    s32 local = freeplayLocalPlayer();
+    GyrocopterData* rack = sRack[local];
+    s32 i;
+
+    for (i = 0; i < ROCKET_WORDS; i++) {
+        words[i] = 0;
+    }
+    words[0] = (u32)sPoints[local];
+    words[1] = rocketBits(sDuelClock);
+    words[2] = (u32)sDuelResult;
+    for (i = 0; i < ROCKET_SLOTS && rack != NULL; i++) {
+        Mtx4F* mat = &rack->unk690[i].unk0;
+        u32* w = &words[ROCKET_WORD_ROCKET + (i * ROCKET_WORDS_PER_ROCKET)];
+
+        if (rack->unk690[i].unk48 != ROCKET_FLYING) {
+            continue;
+        }
+        w[0] = 1;
+        w[1] = rocketBits(mat->m[3][0]);
+        w[2] = rocketBits(mat->m[3][1]);
+        w[3] = rocketBits(mat->m[3][2]);
+        w[4] = rocketBits(mat->m[1][0]);
+        w[5] = rocketBits(mat->m[1][1]);
+        w[6] = rocketBits(mat->m[1][2]);
+    }
+}
+
+void freeRocketsOnlineReceive(const u32* words, const f32* pose, s32 poseValid, s32 flying, u32 veh, s32 fromHost) {
+    s32 remote = 1 - freeplayLocalPlayer();
+    s32 i;
+
+    for (i = 0; i < ROCKET_WORDS; i++) {
+        sRemoteWords[i] = words[i];
+    }
+    sRemoteAlive = TRUE;
+    sPoints[remote] = (s32)words[0];
+    if (fromHost) {
+        sDuelClock = rocketFloat(words[1]);
+        if (words[2] == 1 || words[2] == 2) {
+            sDuelResult = (s32)words[2];
+        }
+    }
+    sRemoteValid = poseValid;
+    if (poseValid) {
+        sTarget[remote].x = pose[12];
+        sTarget[remote].y = pose[13];
+        sTarget[remote].z = pose[14];
+        sTargetRadius[remote] = rocketRadiusOf(veh);
+    }
+    if (!flying) {
+        // Waiting, landed or starting again: the protection begins once it flies.
+        sProtect[remote] = ROCKET_PROTECT_SECONDS;
+    }
+    sHittable[remote] = poseValid && flying && sProtect[remote] <= 0.0f;
+}
+
+void freeRocketsOnlineLost(void) {
+    sRemoteAlive = FALSE;
+    sRemoteValid = FALSE;
+}
+
+// The other one's rocket as a rocket of its launcher: the game's own effects.
+static void rocketPlaceRemote(GyrocopterData* rack, s32 k, const u32* w) {
+    Mtx4F* mat = &rack->unk690[k].unk0;
+    f32 fx = rocketFloat(w[4]);
+    f32 fy = rocketFloat(w[5]);
+    f32 fz = rocketFloat(w[6]);
+    f32 len = uvSqrtF((fx * fx) + (fy * fy) + (fz * fz));
+    f32 rx;
+    f32 ry;
+    f32 rz;
+    f32 refZ;
+    f32 refY;
+    f32 rlen;
+
+    if (len < 0.01f) {
+        return;
+    }
+    fx /= len;
+    fy /= len;
+    fz /= len;
+    refZ = (fz > 0.99f || fz < -0.99f) ? 0.0f : 1.0f;
+    refY = 1.0f - refZ;
+    // right = forward x reference, up = right x forward
+    rx = (fy * refZ) - (fz * refY);
+    ry = (fz * 0.0f) - (fx * refZ);
+    rz = (fx * refY) - (fy * 0.0f);
+    rlen = uvSqrtF((rx * rx) + (ry * ry) + (rz * rz));
+    if (rlen < 0.0001f) {
+        return;
+    }
+    rx /= rlen;
+    ry /= rlen;
+    rz /= rlen;
+    mat->m[0][0] = rx;
+    mat->m[0][1] = ry;
+    mat->m[0][2] = rz;
+    mat->m[0][3] = 0.0f;
+    mat->m[1][0] = fx;
+    mat->m[1][1] = fy;
+    mat->m[1][2] = fz;
+    mat->m[1][3] = 0.0f;
+    mat->m[2][0] = (ry * fz) - (rz * fy);
+    mat->m[2][1] = (rz * fx) - (rx * fz);
+    mat->m[2][2] = (rx * fy) - (ry * fx);
+    mat->m[2][3] = 0.0f;
+    mat->m[3][0] = rocketFloat(w[1]);
+    mat->m[3][1] = rocketFloat(w[2]);
+    mat->m[3][2] = rocketFloat(w[3]);
+    mat->m[3][3] = 1.0f;
+}
+
+static void rocketMirrorRemote(Unk80362690* arg0, s32 remote) {
+    GyrocopterData* rack = &sLauncher[remote];
+    s32 i;
+    s32 r;
+    s32 c;
+
+    // What the game needs to start a rocket; the place is replaced at once.
+    rack->camera = arg0->unkC[arg0->unk9C].unk70;
+    for (r = 0; r < 4; r++) {
+        for (c = 0; c < 4; c++) {
+            rack->unk10.m[r][c] = (r == c) ? 1.0f : 0.0f;
+        }
+    }
+    rack->unk10.m[3][0] = sTarget[remote].x;
+    rack->unk10.m[3][1] = sTarget[remote].y;
+    rack->unk10.m[3][2] = sTarget[remote].z;
+
+    for (i = 0; i < ROCKET_SLOTS; i++) {
+        const u32* w = &sRemoteWords[ROCKET_WORD_ROCKET + (i * ROCKET_WORDS_PER_ROCKET)];
+        s32 k = sRemoteSlot[i];
+
+        if (sRemoteAlive && w[0] == 1) {
+            if (k < 0) {
+                s32 n;
+
+                rack->unk738 = -100.0f;
+                if (func_802F6EE0(rack) != 0) {
+                    for (n = 0; n < ROCKET_SLOTS; n++) {
+                        s32 taken = FALSE;
+                        s32 j;
+
+                        for (j = 0; j < ROCKET_SLOTS; j++) {
+                            taken |= (sRemoteSlot[j] == n);
+                        }
+                        if (!taken && rack->unk690[n].unk48 == ROCKET_FLYING && rack->unk690[n].unk44 == D_8034F850) {
+                            sRemoteSlot[i] = n;
+                            k = n;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (k >= 0 && rack->unk690[k].unk48 == ROCKET_FLYING) {
+                rocketPlaceRemote(rack, k, w);
+            }
+        } else if (k >= 0) {
+            // Burst or gone at the other end.
+            if (rack->unk690[k].unk48 == ROCKET_FLYING) {
+                rocketRemoveGlow(rack, k);
+                rack->unk690[k].unk48 = ROCKET_HIT;
+                rack->unk690[k].unk44 = D_8034F850;
+            }
+            sRemoteSlot[i] = -1;
+        }
+    }
+    func_802F7224(rack);
+}
+
+void freeRocketsOnlineFrame(Unk80362690* arg0, s32 local) {
+    s32 remote = 1 - local;
+    s32 host = (local == 0);
+
+    sPlayers = 2;
+    pw64_player_switch(local);
+    rocketPlayerFrame(arg0, local);
+    rocketMirrorRemote(arg0, remote);
+
+    // The other one's protection runs down here.
+    if (sRemoteValid && sProtect[remote] > 0.0f) {
+        sProtect[remote] -= D_8034F854;
+    }
+    sHittable[remote] = sRemoteValid && sProtect[remote] <= 0.0f && sRemoteAlive;
+    rocketCheckHits(local, remote);
+
+    if (sDuelMode != FREE_DUEL_OFF && sDuelResult == 0) {
+        if (host) {
+            sDuelClock += D_8034F854;
+        }
+        rocketDuelCheck(host);
+    }
+}
+
+// The other machine says it hit this player.
+void freeRocketsOnlineHit(u32 counter) {
+    s32 local = freeplayLocalPlayer();
+
+    if (counter <= sHitsSeen) {
+        return;
+    }
+    sHitsSeen = counter;
+    if (!sHittable[local] || sDuelResult != 0) {
+        return;
+    }
+    sHittable[local] = FALSE;
+    func_802F8BF8(1, 2, 0, sTarget[local].x, sTarget[local].y, sTarget[local].z);
+    freeplayShotDown(local);
+    rocketMessage(local, ROCKET_MSG_DOWN, ROCKET_MESSAGE_SECONDS + 0.5f);
 }
 
 void freeRocketsDrawHud(s32 player) {
@@ -485,7 +769,11 @@ void freeRocketsDrawHud(s32 player) {
     s32 yBase = 0;
     char line[24];
 
-    if (freeplayOnline() || player < 0 || player >= ROCKET_PLAYERS) {
+    if (freeplayOnline()) {
+        player = freeplayLocalPlayer();
+        split = FALSE;
+    }
+    if (player < 0 || player >= ROCKET_PLAYERS) {
         return;
     }
     if (split) {
@@ -512,6 +800,24 @@ void freeRocketsDrawHud(s32 player) {
             uvSprintf(line, "%s %d", hits, sPoints[player]);
         }
         splitPrintBoldCentered(160, yBase + 105, line, 0xFF, 0xE6, 0x50, 0xFF);
+    }
+    if (!split && freeplayOnline()) {
+        const char* hits = rocketText("HITS", "TREFFER", "TOUCHES");
+
+        if (sDuelMode == FREE_DUEL_POINTS) {
+            uvSprintf(line, "%s %d : %d  /%d", hits, sPoints[player], sPoints[1 - player], sDuelValue);
+        } else if (sDuelMode == FREE_DUEL_TIME) {
+            s32 left = sDuelValue - (s32)sDuelClock;
+
+            if (left < 0) {
+                left = 0;
+            }
+            uvSprintf(line, "%s %d : %d  %d:%d%d", hits, sPoints[player], sPoints[1 - player], left / 60,
+                      (left % 60) / 10, left % 10);
+        } else {
+            uvSprintf(line, "%s %d : %d", hits, sPoints[player], sPoints[1 - player]);
+        }
+        splitPrintBoldCentered(160, 212, line, 0xFF, 0xE6, 0x50, 0xFF);
     }
     switch (sMessage[player]) {
     case ROCKET_MSG_HINT:

@@ -30,6 +30,7 @@ void pw64_player_reset(s32 player_idx);
 #define ONLINE_EVENT_BALL_POP    3
 #define ONLINE_EVENT_TARGET_HIT  4
 #define ONLINE_EVENT_FREE_SELECT 5 /* a = number of the free flight that is left */
+#define ONLINE_EVENT_FREE_HIT    6 /* a = number of the free flight, b = count of the sender's hits */
 
 typedef struct {
     u32 phase;      /* 0=lobby, 1=pilot_ready, 2=launching, 3=in_flight, 4=results; 16..18 free play */

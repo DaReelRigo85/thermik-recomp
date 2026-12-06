@@ -7,9 +7,8 @@
 
 /*
  * Rockets in free play: every vehicle fires the gyrocopter's rockets with L (the
- * gyrocopter also with Z, as always). With two players on one machine a hit
- * counts a point and the one who was hit starts again. Over the internet rockets
- * are not shared yet, so L does nothing there.
+ * gyrocopter also with Z, as always). A hit counts a point and the one who was
+ * hit starts again, with two players on one machine and over the internet.
  */
 
 /* The duel: with two players one can play to a number of hits or against the
@@ -38,6 +37,17 @@ void freeRocketsBeforeMove(Unk80362690_Unk0* slot, s32 player);
 /* Once per frame after all players moved: fire, fly, hit. With two players the
  * context of either one may be active afterwards. */
 void freeRocketsFrame(Unk80362690* arg0, s32 players);
+/* Over the internet: the player on this machine is `local` (0 host, 1 guest).
+ * Once per frame after the other one's packet was applied. */
+void freeRocketsOnlineFrame(Unk80362690* arg0, s32 local);
+/* The 21 words of a state packet from `status` on: score, clock, verdict and the
+ * rockets in flight. */
+void freeRocketsOnlineSend(u32* words);
+void freeRocketsOnlineReceive(const u32* words, const f32* pose, s32 poseValid, s32 flying, u32 veh, s32 fromHost);
+/* No usable packet of the other one. */
+void freeRocketsOnlineLost(void);
+/* The event "the other machine hit this player"; counter counts its hits. */
+void freeRocketsOnlineHit(u32 counter);
 /* Crosshair, points and messages in a player's HUD. */
 void freeRocketsDrawHud(s32 player);
 

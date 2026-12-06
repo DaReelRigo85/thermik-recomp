@@ -195,7 +195,13 @@ or online, and a vehicle and pilot for everyone (all vehicles but the
 cannonball). There are no tasks and no time limit, and nothing is saved.
 
 Every vehicle can fire rockets with **L** (the gyrocopter also with Z). With two
-players on one machine, a hit counts a point. Rockets are not shared online yet.
+players, on one machine or online, a hit counts a point and the one who was hit
+starts again.
+
+With two players there is also a **Duel** page: off, first to a number of hits,
+or most hits in a time. Whoever is ahead when the goal or the time is reached
+wins; a tie at the end goes on until one of them scores. After a duel the menu
+offers a rematch (one machine only), a new selection, or quit.
 
 ## Online multiplayer
 

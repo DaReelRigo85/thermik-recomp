@@ -1814,6 +1814,8 @@ static void splitFreeSendState(Unk80362690* arg0, s32 localP, s32 flying) {
     pkt.veh = slot->veh;
     pkt.flags = (freeplayFlightId() << 8) | (flying ? 0u : 1u);
     splitOnlineFillPose(slot, &pkt);
+    // The words from "status" on are free in free play: score, clock, rockets.
+    freeRocketsOnlineSend(&pkt.status);
     pw64_online_send_state(&pkt);
 }
 
@@ -1825,9 +1827,12 @@ static void splitFreeApplyRemote(Unk80362690* arg0, s32 remoteP) {
     if (!pw64_online_recv_state(&rem) || (rem.flags >> 8) != (freeplayFlightId() & 0xFFFFFFu) ||
         rem.veh != freeplayVehicle(remoteP)) {
         freeplaySetRemoteFlying(FALSE);
+        freeRocketsOnlineLost();
         return;
     }
     flying = ((rem.flags & 1u) == 0u);
+    freeRocketsOnlineReceive(&rem.status, rem.pose, ((rem.flags & 8u) != 0u) && rem.pose[15] > 0.5f && rem.pose[15] < 1.5f,
+                             flying, rem.veh, remoteP == 0);
     // Back in the air, at the start or after a pause: no collision at once.
     if (flying && !freeplayFlying(remoteP) && sSplitCollCooldown < 2.0f) {
         sSplitCollCooldown = 2.0f;
@@ -1846,6 +1851,8 @@ static s32 splitFreeOnlineEvents(Unk80362690* arg0, s32 localP, s32 collide) {
             splitOnlineRemoteCollision(arg0, localP, ev[1]);
         } else if (ev[0] == ONLINE_EVENT_FREE_SELECT && ev[1] == freeplayFlightId()) {
             change = TRUE;
+        } else if (ev[0] == ONLINE_EVENT_FREE_HIT && ev[1] == freeplayFlightId()) {
+            freeRocketsOnlineHit(ev[2]);
         }
     }
     return change;
@@ -1882,6 +1889,7 @@ static s32 splitFreeOnlineUpdate(Unk80362690* arg0) {
     windObjFrameUpdate();
 
     slot = &arg0->unkC[0];
+    freeRocketsBeforeMove(slot, localP);
     if (freeplayPlayerFrame(arg0, slot, localP)) {
         freeplayPlayerRestart(arg0, localP);
         freeplayPlayerFrame(arg0, slot, localP);
@@ -1894,6 +1902,7 @@ static s32 splitFreeOnlineUpdate(Unk80362690* arg0) {
         peer = FREE_PEER_CHANGE;
     }
     splitFreeApplyRemote(arg0, remoteP);
+    freeRocketsOnlineFrame(arg0, localP);
     splitUpdatePlayersAndCollision(arg0);
     uvEventPost(0x16, 0);
 
@@ -1905,6 +1914,9 @@ static s32 splitFreeOnlineUpdate(Unk80362690* arg0) {
 
     if (peer != FREE_PEER_OK) {
         return freeplayPeerGone(arg0, peer);
+    }
+    if (freeDuelResult() != 0) {
+        return freeplayDuelOver(arg0, freeDuelResult());
     }
     if (freeplayWantsPause(arg0)) {
         return freeplayPause(arg0);
