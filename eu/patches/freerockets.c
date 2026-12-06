@@ -55,7 +55,8 @@ enum RocketMessage {
     ROCKET_MSG_NONE,
     ROCKET_MSG_HINT,
     ROCKET_MSG_HIT,
-    ROCKET_MSG_DOWN
+    ROCKET_MSG_DOWN,
+    ROCKET_MSG_OVERTIME
 };
 
 typedef struct {
@@ -81,6 +82,13 @@ static f32 sMessageTime[ROCKET_PLAYERS];
 static s32 sAim[ROCKET_PLAYERS];
 static s32 sAimY[ROCKET_PLAYERS];
 static s32 sPlayers = 1;
+
+// The duel (see freerockets.h): what was chosen, and how it stands.
+static s32 sDuelMode = FREE_DUEL_OFF;
+static s32 sDuelValue = 0;
+static f32 sDuelClock = 0.0f;
+static s32 sDuelResult = 0;
+static s32 sDuelOvertime = FALSE;
 
 static const char* rocketText(const char* en, const char* de, const char* fr) {
     switch (splitUiLanguage()) {
@@ -115,6 +123,55 @@ void freeRocketsReset(void) {
         sProtect[p] = ROCKET_PROTECT_SECONDS;
         sAim[p] = ROCKET_AIM_NONE;
         rocketMessage(p, ROCKET_MSG_HINT, ROCKET_HINT_SECONDS);
+    }
+    sDuelClock = 0.0f;
+    sDuelResult = 0;
+    sDuelOvertime = FALSE;
+}
+
+void freeDuelConfigure(s32 mode, s32 value) {
+    sDuelMode = mode;
+    sDuelValue = value;
+}
+
+s32 freeDuelMode(void) {
+    return sDuelMode;
+}
+
+s32 freeDuelValue(void) {
+    return sDuelValue;
+}
+
+s32 freeDuelResult(void) {
+    return sDuelResult;
+}
+
+s32 freeDuelPoints(s32 player) {
+    return (player >= 0 && player < ROCKET_PLAYERS) ? sPoints[player] : 0;
+}
+
+f32 freeDuelClock(void) {
+    return sDuelClock;
+}
+
+// Has the duel been decided? A tie goes on until one of them scores.
+static void rocketDuelCheck(void) {
+    s32 a = sPoints[0];
+    s32 b = sPoints[1];
+    s32 over = FALSE;
+
+    if (sDuelMode == FREE_DUEL_POINTS) {
+        over = (a >= sDuelValue || b >= sDuelValue) && a != b;
+    } else if (sDuelMode == FREE_DUEL_TIME && sDuelClock >= (f32)sDuelValue) {
+        over = (a != b);
+        if (!over && !sDuelOvertime) {
+            sDuelOvertime = TRUE;
+            rocketMessage(0, ROCKET_MSG_OVERTIME, ROCKET_MESSAGE_SECONDS + 1.0f);
+            rocketMessage(1, ROCKET_MSG_OVERTIME, ROCKET_MESSAGE_SECONDS + 1.0f);
+        }
+    }
+    if (over) {
+        sDuelResult = (a > b) ? 1 : 2;
     }
 }
 
@@ -358,7 +415,7 @@ static void rocketCheckHits(s32 shooter, s32 victim) {
     if (rack == NULL) {
         return;
     }
-    for (i = 0; i < ROCKET_SLOTS && sHittable[victim]; i++) {
+    for (i = 0; i < ROCKET_SLOTS && sHittable[victim] && sDuelResult == 0; i++) {
         s32 now = rack->unk690[i].unk48;
         Mtx4F* mat = &rack->unk690[i].unk0;
         const Vec3F* from;
@@ -415,6 +472,10 @@ void freeRocketsFrame(Unk80362690* arg0, s32 players) {
     if (players > 1) {
         rocketCheckHits(0, 1);
         rocketCheckHits(1, 0);
+        if (sDuelMode != FREE_DUEL_OFF && sDuelResult == 0) {
+            sDuelClock += D_8034F854;
+            rocketDuelCheck();
+        }
     }
 }
 
@@ -436,7 +497,20 @@ void freeRocketsDrawHud(s32 player) {
         hudDrawAimReticle(0, sAimY[player] - 125, (sAim[player] == ROCKET_AIM_READY) ? 0 : 1);
     }
     if (split && sPlayers > 1) {
-        uvSprintf(line, "%s %d", rocketText("HITS", "TREFFER", "TOUCHES"), sPoints[player]);
+        const char* hits = rocketText("HITS", "TREFFER", "TOUCHES");
+
+        if (sDuelMode == FREE_DUEL_POINTS) {
+            uvSprintf(line, "%s %d/%d", hits, sPoints[player], sDuelValue);
+        } else if (sDuelMode == FREE_DUEL_TIME) {
+            s32 left = sDuelValue - (s32)sDuelClock;
+
+            if (left < 0) {
+                left = 0;
+            }
+            uvSprintf(line, "%s %d  %d:%d%d", hits, sPoints[player], left / 60, (left % 60) / 10, left % 10);
+        } else {
+            uvSprintf(line, "%s %d", hits, sPoints[player]);
+        }
         splitPrintBoldCentered(160, yBase + 105, line, 0xFF, 0xE6, 0x50, 0xFF);
     }
     switch (sMessage[player]) {
@@ -448,6 +522,9 @@ void freeRocketsDrawHud(s32 player) {
         break;
     case ROCKET_MSG_DOWN:
         text = rocketText("SHOT DOWN", "ABGESCHOSSEN", "ABATTU");
+        break;
+    case ROCKET_MSG_OVERTIME:
+        text = rocketText("OVERTIME", "VERLAENGERUNG", "PROLONGATION");
         break;
     }
     if (text != NULL) {

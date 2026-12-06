@@ -73,6 +73,8 @@ void freeplayPlayerRestart(Unk80362690* arg0, s32 player);
 s32 freeplayFlying(s32 player);
 s32 freeplayWantsPause(Unk80362690* arg0);
 s32 freeplayPause(Unk80362690* arg0);
+/* A duel was won by player 1 or 2 (winner 1 or 2): the menu that follows. */
+s32 freeplayDuelOver(Unk80362690* arg0, s32 winner);
 
 /* For the rockets: whether a player is still flying (not landed, down or on the
  * way back to the start), and a hit, after which the player starts again. */

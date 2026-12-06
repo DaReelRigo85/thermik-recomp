@@ -12,6 +12,21 @@
  * are not shared yet, so L does nothing there.
  */
 
+/* The duel: with two players one can play to a number of hits or against the
+ * clock. A tie at the end goes on until one of them scores. */
+#define FREE_DUEL_OFF 0
+#define FREE_DUEL_POINTS 1 /* value: hits that win */
+#define FREE_DUEL_TIME 2   /* value: seconds */
+
+/* Chosen before the flight is loaded; kept over restarts. */
+void freeDuelConfigure(s32 mode, s32 value);
+s32 freeDuelMode(void);
+s32 freeDuelValue(void);
+/* 0 while it goes on, 1 or 2 when player 1 or 2 has won. */
+s32 freeDuelResult(void);
+s32 freeDuelPoints(s32 player);
+f32 freeDuelClock(void);
+
 /* A flight is being set up: no rockets, no points. */
 void freeRocketsReset(void);
 /* Before the flight is unloaded. */

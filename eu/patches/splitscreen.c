@@ -1964,6 +1964,18 @@ static s32 splitFreeUpdate(Unk80362690* arg0) {
 
     splitRenderBothViews(arg0);
 
+    // The duel is decided: the result, on the full screen.
+    if (freeDuelResult() != 0) {
+        s32 gameState;
+
+        restoreFullViewport(arg0->unkC[0].unk70);
+        gameState = freeplayDuelOver(arg0, freeDuelResult());
+        if (gameState == GAME_STATE_TEST_UPDATE) {
+            applySplitViewport(arg0->unkC[0].unk70, 0);
+        }
+        return gameState;
+    }
+
     // Pause menu (player 1), on the full screen.
     if (freeplayWantsPause(arg0)) {
         s32 gameState;
