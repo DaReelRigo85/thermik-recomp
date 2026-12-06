@@ -1501,7 +1501,7 @@ static void splitUpdatePlayersAndCollision(Unk80362690* arg0) {
         }
     }
 
-    mode = gOnlineActive ? sOnlineCollMode : pw64_split_collision_mode();
+    mode = gOnlineActive ? sOnlineCollMode : (gFreePlayActive ? freeplayCollisionMode() : pw64_split_collision_mode());
     if (mode == SPLIT_COLLISION_OFF) {
         pw64_player_switch(gOnlineActive ? sOnlineLocalPlayer : 0);
         return;
@@ -1851,6 +1851,8 @@ static s32 splitFreeOnlineEvents(Unk80362690* arg0, s32 localP, s32 collide) {
             splitOnlineRemoteCollision(arg0, localP, ev[1]);
         } else if (ev[0] == ONLINE_EVENT_FREE_SELECT && ev[1] == freeplayFlightId()) {
             change = TRUE;
+        } else if (ev[0] == ONLINE_EVENT_FREE_REMATCH) {
+            freeplayRematchEvent(ev[1]);
         } else if (ev[0] == ONLINE_EVENT_FREE_HIT && ev[1] == freeplayFlightId()) {
             freeRocketsOnlineHit(ev[2]);
         }

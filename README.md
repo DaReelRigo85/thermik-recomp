@@ -201,7 +201,8 @@ starts again.
 With two players there is also a **Duel** page: off, first to a number of hits,
 or most hits in a time. Whoever is ahead when the goal or the time is reached
 wins; a tie at the end goes on until one of them scores. After a duel the menu
-offers a rematch (one machine only), a new selection, or quit.
+offers a rematch (both players must want it when online), a new selection, or
+quit. The Duel page also sets whether the players collide (off, bounce, crash).
 
 ## Online multiplayer
 

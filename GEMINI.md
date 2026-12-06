@@ -374,8 +374,10 @@ gespielt**):
   (nur am selben Gerät), Auswahl, Beenden. B schließt es nicht; die ersten 40
   Bilder nehmen keine Eingabe an. Die Lage der Menüeinträge bei weniger als 5
   Zeilen ist **ungeprüft** (Höhe aus `menuUtilRender`: Schrifthöhe 18 + 1).
-- Nicht umgesetzt: „Kollision im Duell standardmäßig aus“. Der Modus ist ein
-  Hostwert ohne Setter für Patches; es gilt die Splitscreen-Einstellung.
+- Dritte Zeile der Duellseite: „Zusammenstöße“ Aus (Standard) / Abprallen /
+  Absturz, gilt im freien Spiel zu zweit auch ohne Duell. Lokal liest
+  `splitUpdatePlayersAndCollision` `freeplayCollisionMode()` statt der
+  Splitscreen-Einstellung, online geht der Wert über `collMode` der Lobby.
 
 Paket 5: Raketen und Duell online (06.12.2026, **übersetzt und gebunden, nicht
 gespielt**):
@@ -390,9 +392,13 @@ gespielt**):
   dafür eine Rakete seines „Launchers“ des Gegners und setzt die Matrix aus dem
   Paket; Rauch, Glühen, Geländetreffer macht der Spielcode.
 - Der Gastgeber führt Uhr und Urteil (Wort 1 und 2); der Gast folgt. Das Urteil
-  steht in jedem Paket, geht also nicht verloren. Ergebnismenü online ohne
-  Revanche (Auswahl, Beenden); Auswahl holt den anderen über das vorhandene
-  Ereignis zurück.
+  steht in jedem Paket, geht also nicht verloren. Ergebnismenü online mit
+  Revanche: beide müssen sie wollen (`ONLINE_EVENT_FREE_REMATCH`, a = Flugnummer,
+  wird beim Warten jede Sekunde wiederholt; B bricht ab). Dann starten beide den
+  Flug neu mit Flugnummer + 1, damit alte Pakete (auch das alte Urteil) verworfen
+  werden. `sFreeSeq` wird angehoben, damit die nächste Auswahl keine Nummer
+  doppelt vergibt. Ungeprüft: ob der volle Neustart online (TEST_SETUP) sauber
+  läuft; er wurde bisher nur am selben Gerät benutzt.
 - Ungeprüft: Anzeige oben (y 212), Aussehen fremder Raketen, Verzögerung bei
   Treffern, Verhalten bei Paketverlust.
 

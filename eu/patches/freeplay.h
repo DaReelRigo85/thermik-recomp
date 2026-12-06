@@ -49,6 +49,10 @@ void freeplaySplitReady(Unk80362690* arg0);
 #define FREE_PEER_CHANGE 1 /* the other player went back to the selection */
 #define FREE_PEER_LOST   2 /* connection gone */
 s32 freeplayOnline(void);
+/* How the players of a local free flight touch each other (SPLIT_COLLISION_*). */
+s32 freeplayCollisionMode(void);
+/* The other machine wants a rematch of this flight. */
+void freeplayRematchEvent(u32 flight);
 s32 freeplayLocalPlayer(void);
 u32 freeplayFlightId(void);
 void freeplaySetRemoteFlying(s32 flying);

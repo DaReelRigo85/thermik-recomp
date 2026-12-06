@@ -128,6 +128,7 @@ static s32 sSelRow = 0;
 static s32 sSelDuelMode = FREE_DUEL_OFF;
 static s32 sSelDuelGoal = 2; // index into sDuelGoals
 static s32 sSelDuelTime = 2; // index into sDuelMinutes
+static s32 sSelColl = SPLIT_COLLISION_OFF; // players touching each other: off, bounce, crash
 static s32 sSelCrashContinue = 0; // 0: a hit restarts the flight
 
 // Online selection and flight.
@@ -142,6 +143,8 @@ static s32 sLaunchFrames = -1; // host: counts while the start is announced
 static s32 sRemoteFlying = 0;
 static s32 sNote = FREE_NOTE_NONE;
 static OnlineLobbyInfo sLobby; // what this machine sends during the flight
+static u32 sRematchOwn = 0;    // number of the flight for which this machine wants a rematch
+static u32 sRematchPeer = 0;   // and the other one
 static OnlineLobbyInfo sHostStart; // the flight both machines load
 
 // The running flight.
@@ -262,12 +265,22 @@ void freeplayShotDown(s32 player) {
     sHitTime[player] = 0.0f;
 }
 
+s32 freeplayCollisionMode(void) {
+    return sSelColl;
+}
+
 s32 freeplayOnline(void) {
     return sOnline;
 }
 
 s32 freeplayLocalPlayer(void) {
     return sOnline ? sLocal : 0;
+}
+
+void freeplayRematchEvent(u32 flight) {
+    if (flight == sFlightId) {
+        sRematchPeer = flight;
+    }
 }
 
 u32 freeplayFlightId(void) {
@@ -473,6 +486,8 @@ static s32 freeStartOnline(void) {
     sFlightId = sHostStart.launchSeq;
     sLeftFlight = 0;
     sRemoteFlying = 0;
+    sRematchOwn = 0;
+    sRematchPeer = 0;
     sSelIsland = (s32)sHostStart.cls;
     sSelCrashContinue = (sHostStart.test & 1u) != 0;
     freeDuelUnpack(sHostStart.test);
@@ -497,7 +512,7 @@ static void freeBeginBoxes(void) {
 #define FREE_ROW_HEIGHT 37
 
 static s32 freePageRows(void) {
-    return (sSelPage == FREE_PAGE_COMMON) ? 3 : 2;
+    return (sSelPage == FREE_PAGE_COMMON || sSelPage == FREE_PAGE_DUEL) ? 3 : 2;
 }
 
 static s32 freeSelOnline(void) {
@@ -582,7 +597,7 @@ static void freeSelectLink(FreeLink* link) {
         loc.veh = sVehicles[sSelVehicle[0]];
         loc.cls = sSelIsland;
         loc.test = freeDuelPack();
-        loc.collMode = pw64_split_collision_mode();
+        loc.collMode = (u32)sSelColl;
     }
     if (pw64_online_sync_lobby(&loc, &link->rem) && ((link->status >> 24) & 1u)) {
         link->peer = 1;
@@ -611,7 +626,7 @@ static s32 freeHostLaunch(const FreeLink* link) {
     sHostStart.veh = own;
     sHostStart.cls = sSelIsland;
     sHostStart.test = freeDuelPack();
-    sHostStart.collMode = pw64_split_collision_mode();
+    sHostStart.collMode = (u32)sSelColl;
     sHostStart.menuAction = (link->rem.pilot << 8) | link->rem.veh;
     sLaunchFrames = 0;
     return TRUE;
@@ -648,7 +663,7 @@ static void freeDrawOnlineStatus(const FreeLink* link) {
                                ? freeText("Connection lost", "Verbindung getrennt", "Connexion perdue")
                                : freeText("The other player changes", "Mitspieler waehlt neu", "L'autre joueur change");
 
-        splitPrintBoldCentered(160, (sSelPage == FREE_PAGE_COMMON) ? 58 : 92, note, 0xFF, 0x80, 0x60, 0xFF);
+        splitPrintBoldCentered(160, (sSelPage == FREE_PAGE_COMMON || sSelPage == FREE_PAGE_DUEL) ? 58 : 92, note, 0xFF, 0x80, 0x60, 0xFF);
     }
     if (link->role == ONLINE_ROLE_OFFLINE) {
         return;
@@ -656,7 +671,7 @@ static void freeDrawOnlineStatus(const FreeLink* link) {
     if (!link->peer) {
         pw64_online_get_code(code);
         uvSprintf(line, "Code %s", code);
-        if (sSelPage != FREE_PAGE_COMMON) {
+        if (sSelPage != FREE_PAGE_COMMON && sSelPage != FREE_PAGE_DUEL) {
             splitPrintBoldCentered(160, 68, line, 0xFF, 0xFF, 0xFF, 0xFF);
         }
         state = freeText("Waiting for the other player", "Warte auf Mitspieler", "En attente de l'autre joueur");
@@ -688,7 +703,7 @@ static void freeDrawOnlineStatus(const FreeLink* link) {
             state = freeText("Host is choosing", "Gastgeber waehlt", "L'hote choisit");
         }
     }
-    splitPrintBoldCentered(160, (sSelPage == FREE_PAGE_COMMON) ? 42 : 44, state, r, g, b, 0xFF);
+    splitPrintBoldCentered(160, (sSelPage == FREE_PAGE_COMMON || sSelPage == FREE_PAGE_DUEL) ? 42 : 44, state, r, g, b, 0xFF);
 }
 
 static const char* freeKeys(const FreeLink* link) {
@@ -736,6 +751,11 @@ static void freeDrawSelectScreen(const FreeLink* link, s32 failed) {
         title = freeText("DUEL", "DUELL", "DUEL");
         labels[0] = freeText("Mode", "Modus", "Mode");
         labels[1] = freeText("Goal", "Ziel", "But");
+        labels[2] = freeText("Collisions", "Zusammenstoesse", "Collisions");
+        values[2] = (sSelColl == SPLIT_COLLISION_BOUNCE)
+                        ? freeText("Bounce", "Abprallen", "Rebond")
+                        : ((sSelColl == SPLIT_COLLISION_CRASH) ? freeText("Crash", "Absturz", "Crash")
+                                                                : freeText("Off", "Aus", "Non"));
         if (sSelDuelMode == FREE_DUEL_POINTS) {
             values[0] = freeText("First to", "Punkteziel", "Premier a");
             uvSprintf(sDuelText, "%d %s", freeDuelNumber(), unit);
@@ -823,6 +843,8 @@ static void freeChangeValue(s32 step) {
     } else if (sSelPage == FREE_PAGE_DUEL) {
         if (sSelRow == 0) {
             sSelDuelMode = (sSelDuelMode + step + 3) % 3;
+        } else if (sSelRow == 2) {
+            sSelColl = (sSelColl + step + 3) % 3;
         } else if (sSelDuelMode == FREE_DUEL_POINTS) {
             sSelDuelGoal = (sSelDuelGoal + step + FREE_DUEL_GOALS) % FREE_DUEL_GOALS;
         } else if (sSelDuelMode == FREE_DUEL_TIME) {
@@ -1489,6 +1511,11 @@ static void freeDrawDuelResult(s32 winner) {
     splitPrintBoldCentered(160, top + 10, text, r, g, 0xFF, 0xFF);
     uvSprintf(line, "%d : %d", freeDuelPoints(0), freeDuelPoints(1));
     splitPrintBoldCentered(160, top + 28, line, 0xFF, 0xE6, 0x50, 0xFF);
+    if (sOnline && sRematchPeer == sFlightId) {
+        splitPrintBoldCentered(160, 80, freeText("Other player wants a rematch", "Mitspieler will Revanche",
+                                                  "L'autre veut une revanche"),
+                               0x70, 0xFF, 0x90, 0xFF);
+    }
 }
 
 // The pause menu (winner 0) or what follows a duel (winner 1 or 2). Returns the
@@ -1510,9 +1537,7 @@ static s32 freePauseMenu(Unk80362690* arg0, s32* peer, s32 winner) {
             actions[count++] = i;
         }
     } else {
-        if (!sOnline) {
-            actions[count++] = FREE_PAUSE_REMATCH;
-        }
+        actions[count++] = FREE_PAUSE_REMATCH;
         actions[count++] = FREE_PAUSE_SELECT;
         actions[count++] = FREE_PAUSE_QUIT;
         y = (count == 3) ? 92 : 100;
@@ -1571,7 +1596,7 @@ static s32 freePauseMenu(Unk80362690* arg0, s32* peer, s32 winner) {
     menuUtilSetButtonMode(0);
     hud->renderFlags = renderFlags;
     if (choice < 0) {
-        return (winner != 0) ? FREE_PAUSE_SELECT : FREE_PAUSE_CONTINUE;
+        return FREE_PAUSE_CONTINUE;
     }
     return actions[choice];
 }
@@ -1628,6 +1653,67 @@ s32 freeplayPeerGone(Unk80362690* arg0, s32 reason) {
     return freeLeave(arg0, 1);
 }
 
+// Online rematch: both have to want it. Returns TRUE when they do; FALSE when it
+// was cancelled or the other one is gone (*peer says so).
+static s32 freeRematchWait(Unk80362690* arg0, s32* peer) {
+    Camera* camera = D_80362690->unkC[D_80362690->unk9C].unk70;
+    s32 frames = 0;
+    s32 agreed = FALSE;
+
+    sRematchOwn = sFlightId;
+    pw64_online_send_event(ONLINE_EVENT_FREE_REMATCH, sFlightId, 0);
+    while (TRUE) {
+        uvGfxSetFrameTime(0.000001f);
+        *peer = splitFreeOnlinePauseTick(arg0);
+        if (*peer != FREE_PEER_OK) {
+            break;
+        }
+        if (sRematchPeer == sFlightId) {
+            agreed = TRUE;
+            break;
+        }
+        demo_80323020();
+        frames++;
+        if (frames > 10 && (gControllerInfo[0].button & ~gControllerInfo[0].prevButton & B_BUTTON) != 0) {
+            sndPlaySfx(SFX_UI_CANCEL);
+            break;
+        }
+        if ((frames % 60) == 0) {
+            pw64_online_send_event(ONLINE_EVENT_FREE_REMATCH, sFlightId, 0);
+        }
+        uvGfxBegin();
+        uvChan_80204FC4(camera->unk22C);
+        freeBeginBoxes();
+        splitDrawBoxFill(40, 92, 280, 148, 0x0C, 0x16, 0x2E, 0xE2);
+        splitDrawBoxBorder(40, 92, 280, 148, 2, 0xFF, 0xE6, 0x40, 0xFF);
+        func_803141E4();
+        splitPrintBoldCentered(160, 124, freeText("Waiting for the other player", "Warte auf Mitspieler",
+                                                  "En attente de l'autre joueur"),
+                               0xFF, 0xFF, 0xFF, 0xFF);
+        splitPrintBoldCentered(160, 102, freeText("B Cancel", "B Abbrechen", "B Annuler"), 0xFF, 0xE6, 0x50, 0xFF);
+        uvFontGenDlist();
+        uvGfxEnd();
+    }
+    uvGfxSetFrameTime(0.0f);
+    if (!agreed) {
+        sRematchOwn = 0;
+    }
+    return agreed;
+}
+
+// Both machines start the flight again, as a new flight: what the other one
+// still sends from the old one is ignored.
+static s32 freeOnlineRematch(Unk80362690* arg0) {
+    sFlightId++;
+    sLobby.launchSeq = sFlightId;
+    if (sFreeSeq <= sFlightId) {
+        sFreeSeq = sFlightId + 1;
+    }
+    sRematchOwn = 0;
+    sRematchPeer = 0;
+    return freeRestart(arg0);
+}
+
 // The menu of a pause (winner 0) or of the end of a duel. Returns the next state.
 static s32 freeMenuFlow(Unk80362690* arg0, s32 winner) {
     s32 gameState = GAME_STATE_TEST_UPDATE;
@@ -1642,6 +1728,17 @@ static s32 freeMenuFlow(Unk80362690* arg0, s32 winner) {
     sndSetMusicState(MUS_STATE_PAUSE_MENU);
 
     choice = freePauseMenu(arg0, &peer, winner);
+    while (choice == FREE_PAUSE_REMATCH && sOnline && peer == FREE_PEER_OK) {
+        if (freeRematchWait(arg0, &peer)) {
+            break;
+        }
+        if (peer == FREE_PEER_OK) {
+            choice = freePauseMenu(arg0, &peer, winner); // cancelled
+        }
+    }
+    if (peer != FREE_PEER_OK) {
+        choice = FREE_PAUSE_CONTINUE;
+    }
     switch (choice) {
     case FREE_PAUSE_MAP:
         uvEventPost(0x17, 0);
@@ -1649,7 +1746,7 @@ static s32 freeMenuFlow(Unk80362690* arg0, s32 winner) {
         uvEventPost(0x18, 0);
         break;
     case FREE_PAUSE_REMATCH:
-        gameState = freeRestart(arg0);
+        gameState = sOnline ? freeOnlineRematch(arg0) : freeRestart(arg0);
         break;
     case FREE_PAUSE_RESTART:
         if (sOnline) {
