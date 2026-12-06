@@ -19,7 +19,7 @@ docker run -d --name thermic64-relay --restart unless-stopped -p 46464:46464/udp
 
 ## Im Spiel konfigurieren
 
-Standard-Relay im Client: `dismissed-carey.tun.ply.gg:35476` (UDP). Ein eigener Server kann wie folgt eingestellt werden; ein bereits gespeicherter Wert im Tab `Online` muss ggf. von Hand geändert werden.
+Standard im Client: `127.0.0.1:46464` (UDP), also ein Relay auf demselben Rechner; einen öffentlichen Relay gibt es nicht. Für Spiele über das Internet startet einer von euch den Server auf einem erreichbaren Rechner und beide tragen ihn wie folgt ein; ein bereits gespeicherter Wert im Tab `Online` hat Vorrang.
 
 1. Im Spiel **Einstellungen (`Esc` / Launcher) → Tab `Online`** öffnen.
 2. **Relay Server** auf `<deine-domain-oder-ip>:46464` setzen (oder per Umgebungsvariable `THERMIC64_ONLINE_RELAY=host:46464`).

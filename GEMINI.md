@@ -104,7 +104,7 @@ Launcher selbst nicht ausprobiert:
 
 | Was | Warum |
 |---|---|
-| `eu-splitscreen-poc`: Standard-Relay in `eu/src/online_host.cpp` auf `dismissed-carey.tun.ply.gg:35476`, Hinweis in `eu/server/README.md` | Wunsch des Projektinhabers: andere sollen ohne Konfiguration online spielen können. Der Fallback-Port 46464 für Eingaben ohne Port und der Serverport bleiben unverändert |
+| Standard-Relay in `eu/src/online_host.cpp` ist `127.0.0.1:46464` (Relay auf demselben Rechner); es gibt keinen öffentlichen Relay | Vor der ersten öffentlichen Veröffentlichung wurde der frühere private Standard entfernt. Hinweis in `eu/server/README.md`; der Fallback-Port 46464 für Eingaben ohne Port und der Serverport bleiben unverändert |
 | Branch `eu-installer` von `eu-splitscreen-poc` angelegt | Basis mit Splitscreen und Online-Multiplayer |
 | `eu-gfx-modern` gemergt | Grafik-Mods (Classic/Modern-Umschaltung, HD-Texturpakete) sollen enthalten sein |
 | Konflikt in `eu/tools/launch_thermic64.sh`: GFX-Version übernommen | Ergänzt den Mod-Sync; Kanal-Umschaltung bleibt erhalten |

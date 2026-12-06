@@ -15,7 +15,7 @@
       "role": "other",
       "optional": true,
       "label": "Own online relay (relay.txt)",
-      "help": "A text file with one line: host:port. Leave empty to use the default relay.",
+      "help": "A text file with one line: host:port. Leave empty to use the built-in default, a relay on this PC (127.0.0.1:46464).",
       "formats": [{ "type": "file", "extensions": ["txt"] }]
     }
   ],

@@ -215,9 +215,11 @@ quit. The Duel page also sets whether the players collide (off, bounce, crash).
 
 ### The relay server
 
-Both games connect to a small UDP relay, so no port forwarding is needed. A
-default relay (`dismissed-carey.tun.ply.gg:35476`) is built in. It is run
-privately, with no promise of availability.
+Both games connect to a small UDP relay, so no port forwarding is needed. No
+public relay is provided: the built-in default is `127.0.0.1:46464`, a relay
+running on the same PC (run `eu/server/thermic64_relay.py` for a test). To play
+over the Internet, one of you runs a relay on a server and both point the game
+to it, see below.
 
 **Privacy:** the relay sees your IP address, and its pairing message passes the
 address and port it sees to the other player. The traffic is not encrypted and
@@ -233,7 +235,7 @@ these ways:
   `relay.txt` in the data folder
 - the option `--relay host:port`, or the variable `THERMIC64_ONLINE_RELAY`
 
-A value saved in the **Online** tab may take precedence over a new default.
+A value saved in the **Online** tab takes precedence over the built-in default.
 
 ## Graphics and HD textures
 
