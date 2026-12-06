@@ -49,5 +49,10 @@
     "program": ["Thermic64.exe"],
     "args": ["--play", "--relay-file={input:relay}"]
   },
+  "saves": [
+    "{data}/build/saves",
+    "{data}/build/general.json",
+    "{data}/build/online.json"
+  ],
   "folders": { "game": [{ "path": "{data}/build" }] }
 }

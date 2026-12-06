@@ -412,7 +412,7 @@ gespielt**):
 1. Nach `v0.1.0`: Release auf dem Steam Deck einmal frisch einrichten (die
    Sandbox wurde bisher nur über die kopierte Datei genutzt), Spiel, Online und
    Grafikumschaltung prüfen.
-2. In `recomplauncher.json` noch `saves` ergänzen.
+2. `saves` sind in beiden Launcher-Dateien eingetragen (Ordner `saves`, `general.json`, `online.json`; Reihenfolge nicht ändern, Sicherungen ordnen nach Position zu). Offen: Knöpfe/Einstellungen/Relay-Standard, siehe Projektdokument zum RecompLauncher. Vom Inhaber auf Deck und Windows noch zu prüfen (Speichern, Sichern, Wiederherstellen).
 3. Vor Veröffentlichung: Weitergabe des Rootfs prüfen (Ubuntu-Pakete u. a. unter
    GPL; Copyright-Dateien bleiben enthalten, Paketliste in
    `rootfs-packages.txt`, Quellcode-Bereitstellung klären). GitHub-Assets

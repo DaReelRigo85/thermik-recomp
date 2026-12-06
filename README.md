@@ -264,6 +264,12 @@ data folder:
 | Standalone release | `~/.local/share/thermic64-recomp` |
 | Built from source | `~/.local/share` |
 
+RecompLauncher knows where the game keeps its saves: the `saves` folder (the
+EEPROM file) and the two settings files `general.json` and `online.json` are
+listed in the launcher file, so the launcher can back them up, restore them and
+sync them. `graphics.json`, `sound.json` and `controls.json` are not part of it
+(they depend on the device).
+
 With RecompLauncher or the standalone release, the data folder also holds the
 built game, your ROM copy and `build.log`.
 
